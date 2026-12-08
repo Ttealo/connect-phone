@@ -442,7 +442,8 @@ export function setup(ctx) {
   try {
     if (narrow() && typeof ctx.ui.mountApp === 'function') {
       const m = ctx.ui.mountApp({ className: 'cp-mount', position: 'app-overlay' });
-      m.root.append(el('div', { style: 'position:absolute;inset:0;display:flex' }, [root]));
+      // 오버레이 그릇은 크기가 없어서(Lumiverse가 relative만 줌) 화면 전체에 고정한다
+      m.root.append(el('div', { style: 'position:fixed;inset:0;display:flex;z-index:9990' }, [root]));
       if (!removeStyle) m.root.append(el('style', { text: CSS }));
       m.setVisible(false);
       let vis = false;
@@ -489,7 +490,7 @@ export function setup(ctx) {
     }
     chatParts = null;
     applyTheme();
-    root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people', 'sns', 'set', 'board'].includes(S.screen));
+    root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people', 'sns', 'set', 'board', 'web'].includes(S.screen));
     root.replaceChildren(statusBar(), screenEl(), el('div', { class: 'cp-homebar' }, [
       el('button', { type: 'button', title: '메신저', 'aria-label': '메신저', html: NAV.recent, onclick: () => S.d?.connected && go('msg') }),
       el('button', { type: 'button', title: '홈', 'aria-label': '홈', html: NAV.home, onclick: () => go('home') }),

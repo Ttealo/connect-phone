@@ -196,6 +196,7 @@ replies.push('[뉴스 -20] 한빛일보: 폭설 예보 | 출근길 주의', '[�
 click('.cp-homebar button', '홈'); await wait(20);
 click('.cp-app', '웹'); await wait(30);
 ok(/뉴스 불러오기/.test(text()) && root().querySelector('.cp-wbar input'), '웹: 포털·검색창');
+ok(!root().classList.contains('cp-h'), '웹: 홈 바탕화면 모양이 아님');
 click('.cp-btn', '뉴스 불러오기'); await wait(700);
 ok(/폭설 예보/.test(text()) && /한빛일보/.test(text()), '웹: 뉴스 불러옴');
 const wi = root().querySelector('.cp-wbar input');
