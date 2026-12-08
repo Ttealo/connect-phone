@@ -141,6 +141,38 @@ export function parseSgBlock(body) {
   }
   return out;
 }
+// 스토리그룹이 채팅 메타데이터에 적어 둔 캐릭터 목록(story_group.cast). 스토리가 꺼져 있으면 빈 목록.
+export function storyCastOf(chat) {
+  const sg = chat?.metadata?.story_group;
+  if (!sg || typeof sg !== 'object' || sg.on === false || !Array.isArray(sg.cast)) return [];
+  const out = [];
+  for (const m of sg.cast) {
+    const id = str(m?.id, 80);
+    const name = str(m?.name, 40).trim();
+    if (!id || !name || out.some((x) => x.id === id)) continue;
+    out.push({ id, name, aliases: (Array.isArray(m.aliases) ? m.aliases : []).map((x) => str(x, 40).trim()).filter((x) => x && x !== name).slice(0, 8) });
+  }
+  return out.slice(0, 40);
+}
+// 본편에서 사용자와 이미 만난 인물: 스토리그룹 상태 블록의 「관계:」「핵심인물:」 줄에 나온 이름(정규화)
+export function storyMet(msgs) {
+  const out = new Set();
+  for (const m of msgs || []) {
+    if (m?.role !== 'assistant' || !hasSgBlock(m.content)) continue;
+    for (const b of String(m.content).matchAll(SG_RE)) {
+      for (const raw of b[1].split(/\r?\n/)) {
+        const r = raw.trim().replace(/^[-*]\s+/, '').replace(/\*\*/g, '');
+        let x = r.match(/^관계\s*[:：]\s*([^;；\n]+)/);
+        if (x) { out.add(norm(x[1])); continue; }
+        x = r.match(/^(?:핵심인물|장면인물)\s*[:：]\s*(.+)$/);
+        if (x) for (const n of x[1].split(/[,，、]/)) if (norm(n) && !/^\(?없음\)?$/.test(n.trim())) out.add(norm(n));
+      }
+    }
+  }
+  return out;
+}
+export const metBy = (met, m) => [m.name, ...(m.aliases || [])].some((n) => met.has(norm(n)));
+
 // ── 본편 화면의 폰 기록 <cp_log>: 마지막 메시지 끝에 붙여 화면에만 보인다. 모델에 보낼 때는 인터셉터가 지운다 ──
 export const LOG_KINDS = ['msg', 'sns', 'comm', 'web', 'clock'];
 export const LOG_RE = /\n*<cp_log>([\s\S]*?)<\/cp_log>\s*/gi;
@@ -291,6 +323,10 @@ export function cleanPerson(p = {}) {
     bio: str(p.bio, 300),
     avatar: cleanImg(p.avatar),
     banner: hexOr(p.banner),
+    // 스토리그룹 캐릭터 목록에서 온 사람: 별칭으로도 찾고, 활동량은 사용자가 고치기 전까지 만남 여부로 정한다
+    aliases: (Array.isArray(p.aliases) ? p.aliases : []).map((x) => str(x, 40).trim()).filter(Boolean).slice(0, 8),
+    story: p.story === true,
+    actAuto: p.story === true && p.actAuto !== false,
   };
 }
 export const ACTIVITY = ['안 함', '드물게', '가끔', '자주'];
@@ -831,6 +867,7 @@ export function findPerson(phone, name) {
   if (!n) return null;
   const list = Object.values(phone.people);
   return list.find((p) => norm(p.name) === n || norm(p.nick) === n)
+    || list.find((p) => (p.aliases || []).some((a) => norm(a) === n))
     || list.find((p) => n.length >= 2 && (norm(p.name).startsWith(n) || n.startsWith(norm(p.name)) || norm(p.nick).startsWith(n)))
     || null;
 }
@@ -2985,7 +3022,7 @@ export function setup(ctx) {
       const row = (id, p) => el('div', { class: 'cp-item' }, [
         av(id, 32, statusOf(id)),
         el('div', { class: 'cp-grow' }, [
-          el('div', {}, [p.nick !== p.name ? `${p.nick} (${p.name})` : p.name, p.auto ? null : el('span', { class: `cp-tier ${p.tier}`, text: `${p.tier === 'main' ? '주연' : '조연'} · ${ACTIVITY[p.activity ?? 2]}` })]),
+          el('div', {}, [p.nick !== p.name ? `${p.nick} (${p.name})` : p.name, p.auto ? null : el('span', { class: `cp-tier ${p.tier}`, text: `${p.tier === 'main' ? '주연' : '조연'}${p.story ? ' · 스토리' : ''} · ${ACTIVITY[p.activity ?? 2]}` })]),
           p.note ? el('div', { class: 'cp-sub', text: p.note }) : null,
         ]),
         el('button', { class: 'cp-link', type: 'button', text: 'DM', onclick: () => openThread(threadKey.dm(id)) }),

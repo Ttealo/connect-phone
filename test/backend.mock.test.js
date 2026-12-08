@@ -580,3 +580,52 @@ test('지침: 불러오기·고쳐 쓰기·생성에 반영·기본값으로', a
   const inj2 = (await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' })).at(-1).content;
   assert.match(inj2, /Rules:\n- MY RULE\n\nRecord — append this block/);
 });
+
+test('스토리그룹 캐릭터 목록: 사람으로 맞추기·같은 이름은 잇기·만난 인물만 활동·사용자가 고치면 그대로·빠져도 안 지움', async () => {
+  const h = fakeHost();
+  start(h.api);
+  // 스토리그룹이 적어 둔 목록(합성): 망고(카드 mg)는 아직 안 만남, 하나(카드 hn)는 관계 줄에 나옴
+  h.chats.chat1.metadata = { story_group: { v: 1, on: true, title: '시험', cast: [{ id: 'mg', name: '망고', aliases: [] }, { id: 'hn', name: '하나 아오', aliases: ['아오'] }] } };
+  h.messages.chat1.push({ id: 'a2', role: 'assistant', content: '본문\n<state_update>\n시간: 23:50\n관계: 아오;+소;x;o;같이 걸음\n</state_update>' });
+  let s = await h.ask('state', { chatId: 'chat1', create: true });
+  assert.equal(s.people['c:cb'].name, '콜백'); // 채팅 캐릭터는 그대로
+  assert.equal(s.people['c:mg'].name, '망고');
+  assert.equal(s.people['c:mg'].activity, 0); // 아직 안 만남 → 선톡·SNS에 안 나옴
+  assert.equal(s.people['c:hn'].activity, 2); // 별칭(아오)으로 만남 확인
+  assert.equal(s.people['c:hn'].tier, 'main');
+  assert.deepEqual(s.people['c:hn'].aliases, ['아오']);
+  // 본편에서 만나면 「가끔」으로
+  h.messages.chat1.push({ id: 'a3', role: 'assistant', content: '본문\n<state_update>\n핵심인물: 망고, 아오\n</state_update>' });
+  s = await h.ask('state', { chatId: 'chat1' });
+  assert.equal(s.people['c:mg'].activity, 2);
+  // 사용자가 활동량을 고치면 그 뒤로는 건드리지 않음
+  s = await h.ask('savePerson', { chatId: 'chat1', person: { id: 'c:mg', name: '망고', activity: 0 } });
+  s = await h.ask('state', { chatId: 'chat1' });
+  assert.equal(s.people['c:mg'].activity, 0);
+  // 목록에서 빠져도 지우지 않음
+  h.chats.chat1.metadata = { story_group: { v: 1, on: true, cast: [] } };
+  s = await h.ask('state', { chatId: 'chat1' });
+  assert.ok(s.people['c:hn']);
+  // 스토리가 꺼져 있으면 목록을 읽지 않음
+  h.chats.group1.metadata = { character_ids: ['cb'], story_group: { v: 1, on: false, cast: [{ id: 'mg', name: '망고' }] } };
+  s = await h.ask('state', { chatId: 'group1', create: true });
+  assert.equal(s.people['c:mg'], undefined);
+});
+
+test('스토리그룹 캐릭터 목록: 직접 추가해 둔 같은 이름의 조연은 새로 만들지 않고 카드를 잇는다(앞부분만 같은 이름은 아님)', async () => {
+  const h = fakeHost();
+  start(h.api);
+  let s = await h.ask('state', { chatId: 'chat1', create: true });
+  s = await h.ask('savePerson', { chatId: 'chat1', person: { name: '망고', note: '고양이 집사', activity: 3 } });
+  const id = s.personId;
+  s = await h.ask('savePerson', { chatId: 'chat1', person: { name: '망고스틴', activity: 1 } });
+  h.chats.chat1.metadata = { story_group: { v: 1, on: true, cast: [{ id: 'mg', name: '망고', aliases: ['망집사'] }] } };
+  s = await h.ask('state', { chatId: 'chat1' });
+  assert.equal(s.people['c:mg'], undefined);
+  assert.equal(s.people[id].characterId, 'mg');
+  assert.equal(s.people[id].activity, 3); // 사용자가 정한 활동량 그대로
+  assert.equal(s.people[id].note, '고양이 집사');
+  assert.ok(s.people[id].aliases.includes('망집사'));
+  assert.equal(Object.values(s.people).filter((p) => p.characterId === 'mg').length, 1);
+  assert.equal(Object.values(s.people).find((p) => p.name === '망고스틴').characterId, '');
+});

@@ -1,7 +1,7 @@
 import {
   cleanPhone, cleanMe, cleanPerson, cleanServer, foldChat, buildView, clockNow, logAdd, logSet, threadKey, splitThread, participants,
   parseReply, buildReplyMessages, buildInjection, organizeTargets, buildOrganizeMessages, parseNotes, recentStoryText, stripBlocks,
-  hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle,
+  hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle, storyCastOf, storyMet, metBy,
   cleanTheme, buildSnsView, parseFeed, parseReactions, buildFeedMessages, buildReactMessages, snsAuthor, cleanPost,
   cleanCfg, updateCrowd, buildProactiveMessages, parseBlock, isMeName, findServer, snsCast,
   cleanBoard, cleanCPost, buildCommView, parseBoard, parseCommReactions, buildBoardMessages, buildCommReactMessages, commAuthor, commName, BOARD_PRESETS,
@@ -79,8 +79,42 @@ export function start(api) {
   };
 
   // 폰 만들기·맞추기: 채팅의 캐릭터를 사람으로, 그룹채팅이면 서버 하나를 둔다(이미 있으면 건드리지 않음)
-  const syncCast = async (phone, chat, user) => {
+  // 스토리그룹 캐릭터 목록(chat.metadata.story_group.cast)도 사람으로 맞춘다:
+  // - 같은 카드는 같은 사람(c:카드id). 이름·별칭이 같은 기존 사람(직접 추가한 조연)이 있으면 새로 만들지 않고 카드를 잇는다.
+  // - 본편에서 아직 만나지 않은 인물은 활동 「안 함」, 관계·핵심인물 줄에 나오면 「가끔」. 사용자가 고친 뒤에는 건드리지 않는다.
+  // - 목록에서 빠져도 폰에서 지우지 않는다(주고받은 기록 보존).
+  const syncStory = (phone, chat, msgs) => {
+    const cast = storyCastOf(chat);
+    if (!cast.length) return false;
+    const met = storyMet(msgs);
     let changed = false;
+    for (const m of cast) {
+      const pid = `c:${m.id}`;
+      const seen = metBy(met, m);
+      const cur = phone.people[pid] || Object.values(phone.people).find((p) => p.characterId === m.id);
+      if (cur) {
+        if (cur.story && cur.actAuto && seen && cur.activity === 0) { cur.activity = 2; changed = true; }
+        const al = m.aliases.filter((a) => !cur.aliases.includes(a));
+        if (cur.story && al.length) { cur.aliases = [...cur.aliases, ...al].slice(0, 8); changed = true; }
+        continue;
+      }
+      // 이름이 정확히 같은(앞부분만 같은 것은 아님) 카드 없는 사람
+      const key = (x) => String(x || '').replace(/\s+/g, '').toLowerCase();
+      const want = new Set([m.name, ...m.aliases].map(key));
+      const same = Object.values(phone.people).find((p) => !p.characterId && [p.name, p.nick, ...(p.aliases || [])].some((x) => want.has(key(x))));
+      if (same) {
+        same.characterId = m.id;
+        same.aliases = [...new Set([...same.aliases, ...m.aliases, m.name].filter((a) => a !== same.name))].slice(0, 8);
+        changed = true;
+        continue;
+      }
+      const p = cleanPerson({ id: pid, name: m.name, characterId: m.id, aliases: m.aliases, story: true, activity: seen ? 2 : 0 });
+      if (p) { phone.people[pid] = p; changed = true; }
+    }
+    return changed;
+  };
+  const syncCast = async (phone, chat, user, msgs = []) => {
+    let changed = syncStory(phone, chat, msgs);
     const ids = memberIds(chat);
     for (const cid of ids) {
       const pid = `c:${cid}`;
@@ -112,14 +146,14 @@ export function start(api) {
     if (!chat) throw new Error('채팅을 찾지 못했습니다.');
     let phone = await loadPhone(chatId, user);
     const persona = await personaOf(user, phone?.me.personaId);
+    if (!phone && !create) return { chat, phone: null, persona };
+    const list = msgs || (await chatMessages(chatId));
     if (!phone) {
-      if (!create) return { chat, phone: null, persona };
       const st = await loadSettings(user);
       phone = cleanPhone({ chatId, me: cleanMe({ personaId: persona?.id || '', name: persona?.name || '나' }), theme: st.defaultTheme || undefined }, chatId);
-      await syncCast(phone, chat, user);
+      await syncCast(phone, chat, user, list);
       await savePhone(phone, user);
-    } else if (await syncCast(phone, chat, user)) await savePhone(phone, user);
-    const list = msgs || (await chatMessages(chatId));
+    } else if (await syncCast(phone, chat, user, list)) await savePhone(phone, user);
     const fold = foldChat(list);
     const personaName = persona?.name || phone.me.name;
     const view = buildView(phone, fold, personaName);
@@ -745,7 +779,7 @@ export function start(api) {
         // 이미 있는 사람이거나 본편에서 나온 임시 사람(x:)이면 같은 id로, 아니면 새 사람
         const id = person?.id && (c.phone.people[person.id] || String(person.id).startsWith('x:')) ? person.id : `n:${rid()}`;
         const prev = c.phone.people[id] || c.view.people[id] || {};
-        const p = cleanPerson({ ...prev, ...person, id });
+        const p = cleanPerson({ ...prev, ...person, id, ...(person && 'activity' in person ? { actAuto: false } : {}) });
         if (!p) throw new Error('이름을 적어 주세요.');
         c.phone.people[p.id] = p;
         await savePhone(c.phone, user);

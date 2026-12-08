@@ -1515,7 +1515,7 @@ export function setup(ctx) {
       const row = (id, p) => el('div', { class: 'cp-item' }, [
         av(id, 32, statusOf(id)),
         el('div', { class: 'cp-grow' }, [
-          el('div', {}, [p.nick !== p.name ? `${p.nick} (${p.name})` : p.name, p.auto ? null : el('span', { class: `cp-tier ${p.tier}`, text: `${p.tier === 'main' ? '주연' : '조연'} · ${ACTIVITY[p.activity ?? 2]}` })]),
+          el('div', {}, [p.nick !== p.name ? `${p.nick} (${p.name})` : p.name, p.auto ? null : el('span', { class: `cp-tier ${p.tier}`, text: `${p.tier === 'main' ? '주연' : '조연'}${p.story ? ' · 스토리' : ''} · ${ACTIVITY[p.activity ?? 2]}` })]),
           p.note ? el('div', { class: 'cp-sub', text: p.note }) : null,
         ]),
         el('button', { class: 'cp-link', type: 'button', text: 'DM', onclick: () => openThread(threadKey.dm(id)) }),

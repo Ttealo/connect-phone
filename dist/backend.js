@@ -141,6 +141,38 @@ export function parseSgBlock(body) {
   }
   return out;
 }
+// 스토리그룹이 채팅 메타데이터에 적어 둔 캐릭터 목록(story_group.cast). 스토리가 꺼져 있으면 빈 목록.
+export function storyCastOf(chat) {
+  const sg = chat?.metadata?.story_group;
+  if (!sg || typeof sg !== 'object' || sg.on === false || !Array.isArray(sg.cast)) return [];
+  const out = [];
+  for (const m of sg.cast) {
+    const id = str(m?.id, 80);
+    const name = str(m?.name, 40).trim();
+    if (!id || !name || out.some((x) => x.id === id)) continue;
+    out.push({ id, name, aliases: (Array.isArray(m.aliases) ? m.aliases : []).map((x) => str(x, 40).trim()).filter((x) => x && x !== name).slice(0, 8) });
+  }
+  return out.slice(0, 40);
+}
+// 본편에서 사용자와 이미 만난 인물: 스토리그룹 상태 블록의 「관계:」「핵심인물:」 줄에 나온 이름(정규화)
+export function storyMet(msgs) {
+  const out = new Set();
+  for (const m of msgs || []) {
+    if (m?.role !== 'assistant' || !hasSgBlock(m.content)) continue;
+    for (const b of String(m.content).matchAll(SG_RE)) {
+      for (const raw of b[1].split(/\r?\n/)) {
+        const r = raw.trim().replace(/^[-*]\s+/, '').replace(/\*\*/g, '');
+        let x = r.match(/^관계\s*[:：]\s*([^;；\n]+)/);
+        if (x) { out.add(norm(x[1])); continue; }
+        x = r.match(/^(?:핵심인물|장면인물)\s*[:：]\s*(.+)$/);
+        if (x) for (const n of x[1].split(/[,，、]/)) if (norm(n) && !/^\(?없음\)?$/.test(n.trim())) out.add(norm(n));
+      }
+    }
+  }
+  return out;
+}
+export const metBy = (met, m) => [m.name, ...(m.aliases || [])].some((n) => met.has(norm(n)));
+
 // ── 본편 화면의 폰 기록 <cp_log>: 마지막 메시지 끝에 붙여 화면에만 보인다. 모델에 보낼 때는 인터셉터가 지운다 ──
 export const LOG_KINDS = ['msg', 'sns', 'comm', 'web', 'clock'];
 export const LOG_RE = /\n*<cp_log>([\s\S]*?)<\/cp_log>\s*/gi;
@@ -291,6 +323,10 @@ export function cleanPerson(p = {}) {
     bio: str(p.bio, 300),
     avatar: cleanImg(p.avatar),
     banner: hexOr(p.banner),
+    // 스토리그룹 캐릭터 목록에서 온 사람: 별칭으로도 찾고, 활동량은 사용자가 고치기 전까지 만남 여부로 정한다
+    aliases: (Array.isArray(p.aliases) ? p.aliases : []).map((x) => str(x, 40).trim()).filter(Boolean).slice(0, 8),
+    story: p.story === true,
+    actAuto: p.story === true && p.actAuto !== false,
   };
 }
 export const ACTIVITY = ['안 함', '드물게', '가끔', '자주'];
@@ -831,6 +867,7 @@ export function findPerson(phone, name) {
   if (!n) return null;
   const list = Object.values(phone.people);
   return list.find((p) => norm(p.name) === n || norm(p.nick) === n)
+    || list.find((p) => (p.aliases || []).some((a) => norm(a) === n))
     || list.find((p) => n.length >= 2 && (norm(p.name).startsWith(n) || n.startsWith(norm(p.name)) || norm(p.nick).startsWith(n)))
     || null;
 }
@@ -1538,8 +1575,42 @@ export function start(api) {
   };
 
   // 폰 만들기·맞추기: 채팅의 캐릭터를 사람으로, 그룹채팅이면 서버 하나를 둔다(이미 있으면 건드리지 않음)
-  const syncCast = async (phone, chat, user) => {
+  // 스토리그룹 캐릭터 목록(chat.metadata.story_group.cast)도 사람으로 맞춘다:
+  // - 같은 카드는 같은 사람(c:카드id). 이름·별칭이 같은 기존 사람(직접 추가한 조연)이 있으면 새로 만들지 않고 카드를 잇는다.
+  // - 본편에서 아직 만나지 않은 인물은 활동 「안 함」, 관계·핵심인물 줄에 나오면 「가끔」. 사용자가 고친 뒤에는 건드리지 않는다.
+  // - 목록에서 빠져도 폰에서 지우지 않는다(주고받은 기록 보존).
+  const syncStory = (phone, chat, msgs) => {
+    const cast = storyCastOf(chat);
+    if (!cast.length) return false;
+    const met = storyMet(msgs);
     let changed = false;
+    for (const m of cast) {
+      const pid = `c:${m.id}`;
+      const seen = metBy(met, m);
+      const cur = phone.people[pid] || Object.values(phone.people).find((p) => p.characterId === m.id);
+      if (cur) {
+        if (cur.story && cur.actAuto && seen && cur.activity === 0) { cur.activity = 2; changed = true; }
+        const al = m.aliases.filter((a) => !cur.aliases.includes(a));
+        if (cur.story && al.length) { cur.aliases = [...cur.aliases, ...al].slice(0, 8); changed = true; }
+        continue;
+      }
+      // 이름이 정확히 같은(앞부분만 같은 것은 아님) 카드 없는 사람
+      const key = (x) => String(x || '').replace(/\s+/g, '').toLowerCase();
+      const want = new Set([m.name, ...m.aliases].map(key));
+      const same = Object.values(phone.people).find((p) => !p.characterId && [p.name, p.nick, ...(p.aliases || [])].some((x) => want.has(key(x))));
+      if (same) {
+        same.characterId = m.id;
+        same.aliases = [...new Set([...same.aliases, ...m.aliases, m.name].filter((a) => a !== same.name))].slice(0, 8);
+        changed = true;
+        continue;
+      }
+      const p = cleanPerson({ id: pid, name: m.name, characterId: m.id, aliases: m.aliases, story: true, activity: seen ? 2 : 0 });
+      if (p) { phone.people[pid] = p; changed = true; }
+    }
+    return changed;
+  };
+  const syncCast = async (phone, chat, user, msgs = []) => {
+    let changed = syncStory(phone, chat, msgs);
     const ids = memberIds(chat);
     for (const cid of ids) {
       const pid = `c:${cid}`;
@@ -1571,14 +1642,14 @@ export function start(api) {
     if (!chat) throw new Error('채팅을 찾지 못했습니다.');
     let phone = await loadPhone(chatId, user);
     const persona = await personaOf(user, phone?.me.personaId);
+    if (!phone && !create) return { chat, phone: null, persona };
+    const list = msgs || (await chatMessages(chatId));
     if (!phone) {
-      if (!create) return { chat, phone: null, persona };
       const st = await loadSettings(user);
       phone = cleanPhone({ chatId, me: cleanMe({ personaId: persona?.id || '', name: persona?.name || '나' }), theme: st.defaultTheme || undefined }, chatId);
-      await syncCast(phone, chat, user);
+      await syncCast(phone, chat, user, list);
       await savePhone(phone, user);
-    } else if (await syncCast(phone, chat, user)) await savePhone(phone, user);
-    const list = msgs || (await chatMessages(chatId));
+    } else if (await syncCast(phone, chat, user, list)) await savePhone(phone, user);
     const fold = foldChat(list);
     const personaName = persona?.name || phone.me.name;
     const view = buildView(phone, fold, personaName);
@@ -2204,7 +2275,7 @@ export function start(api) {
         // 이미 있는 사람이거나 본편에서 나온 임시 사람(x:)이면 같은 id로, 아니면 새 사람
         const id = person?.id && (c.phone.people[person.id] || String(person.id).startsWith('x:')) ? person.id : `n:${rid()}`;
         const prev = c.phone.people[id] || c.view.people[id] || {};
-        const p = cleanPerson({ ...prev, ...person, id });
+        const p = cleanPerson({ ...prev, ...person, id, ...(person && 'activity' in person ? { actAuto: false } : {}) });
         if (!p) throw new Error('이름을 적어 주세요.');
         c.phone.people[p.id] = p;
         await savePhone(c.phone, user);
