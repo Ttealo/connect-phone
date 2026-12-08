@@ -132,5 +132,25 @@ ok(/연결됨/.test(tabRoot.textContent) && /설정 \(모든 채팅 공통\)/.te
 const pv = [...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '지금 보기');
 pv.dispatchEvent(new window.Event('click')); await wait(60);
 ok(/<connect_phone>/.test(tabRoot.textContent) && /새벽 세 시 길드 #잡담/.test(tabRoot.textContent), '서랍: 본편에 넣는 글 보기');
+// 설정(테마)
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', '설정'); await wait(20);
+ok(/폰 꾸미기/.test(text()) && /글로시/.test(text()) && /라벤더/.test(text()), '설정: 스타일·색 테마');
+click('.cp-chip', '카툰'); await wait(60);
+ok(root().classList.contains('cp-sty-cartoon'), '설정: 카툰 스타일 적용');
+click('.cp-sw', '체리'); await wait(60);
+ok(root().style.getPropertyValue('--acc') === '#e5466e', '설정: 색 테마(체리) 강조색 적용');
+// SNS
+replies.push('[글 -20] 콜백: 판 정리 끝\n[사진] 주사위 더미\n[좋아요] 5\n[댓글] 콜백: (혼잣말)', '[좋아요] 3\n[댓글] 콜백: 자라');
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', 'SNS'); await wait(30);
+ok(/피드가 비었어요/.test(text()), 'SNS: 빈 피드 안내');
+click('.cp-sh button', '새 글 불러오기'); await wait(700);
+ok(/판 정리 끝/.test(text()) && /주사위 더미/.test(text()) && /20분 전/.test(text()), 'SNS: 새로고침 → 글·사진·시간');
+click('.cp-fab'); await wait(20);
+const sta = root().querySelector('.cp-feed textarea');
+sta.value = '오늘도 밤샘'; sta.dispatchEvent(new window.Event('input'));
+click('.cp-btn', '올리기'); await wait(700);
+ok(/오늘도 밤샘/.test(text()) && /자라/.test(text()), 'SNS: 내 글 올리고 댓글 반응');
 teardown?.();
 console.log(`화면 점검 ${n}개 통과`);

@@ -152,6 +152,12 @@ const LINE_RES = {
   ch: new RegExp(`^채널\\s+(.+?)\\s*\\/\\s*#\\s*(\\S+)\\s+(${NAME})\\s*[:：]\\s*(.+)$`),
   status: new RegExp(`^상태\\s+(${NAME})\\s*[:：]\\s*(${STATUSES.join('|')})\\s*[-—·,]?\\s*(.*)$`),
   voice: /^보이스\s+(.+?)\s*\/\s*#?\s*(\S+)\s*[:：]\s*(.*)$/,
+  sns: new RegExp(`^(?:SNS|에스엔에스|피드)\\s+(${NAME})\\s*[:：]\\s*(.+)$`, 'i'),
+};
+// 글 끝 "[사진: 설명]" 떼기
+export const splitPhoto = (t) => {
+  const m = String(t || '').match(/^([\s\S]*?)\s*[[(（]\s*사진\s*[:：]\s*([^\])）]{1,200})[\])）]\s*$/);
+  return m ? { text: m[1].trim(), photo: m[2].trim() } : { text: String(t || '').trim(), photo: '' };
 };
 const splitArrow = (head) => {
   const m = head.split(/\s*(?:→|->|➡)\s*/);
@@ -169,6 +175,7 @@ export function parseBlock(body) {
     if ((m = line.match(LINE_RES.time))) out.push({ k: 'time', v: m[1].trim() });
     else if ((m = line.match(LINE_RES.place))) out.push({ k: 'place', v: m[1].trim() });
     else if ((m = line.match(LINE_RES.memo))) out.push({ k: 'memo', v: m[1].trim() });
+    else if ((m = line.match(LINE_RES.sns))) out.push({ k: 'sns', from: m[1].trim(), ...splitPhoto(m[2]) });
     else if ((m = line.match(LINE_RES.ch))) out.push({ k: 'msg', kind: 'ch', server: m[1].trim(), channel: m[2].replace(/^#/, ''), from: m[3].trim(), text: m[4].trim() });
     else if ((m = line.match(LINE_RES.dm))) {
       const [from, to] = splitArrow(m[2]);
@@ -185,7 +192,7 @@ export function parseBlock(body) {
 // 채팅 메시지 목록(시간순, {id, role, content}) → 본편이 정한 상태
 // 블록은 assistant 응답에서만 읽는다. 스와이프·삭제·편집이 있어도 매번 처음부터 다시 접으면 맞는다.
 export function foldChat(messages) {
-  const st = { clockMin: null, approx: false, anchorIdx: -1, anchorId: '', clockRaw: '', clockSrc: '', place: '', placeIdx: -1, memo: '', story: [], statuses: {}, voice: {}, blocks: 0, storyGroup: false, ids: [], roles: [] };
+  const st = { clockMin: null, approx: false, anchorIdx: -1, anchorId: '', clockRaw: '', clockSrc: '', place: '', placeIdx: -1, memo: '', story: [], sns: [], statuses: {}, voice: {}, blocks: 0, storyGroup: false, ids: [], roles: [] };
   const setTime = (v, i, id, src) => {
     const t = parseStoryTimeEx(v, st.clockMin);
     if (t) { st.clockMin = t.min; st.approx = t.approx; st.anchorIdx = i; st.anchorId = id; st.clockRaw = ''; st.clockSrc = src; } else st.clockRaw = v;
@@ -211,6 +218,7 @@ export function foldChat(messages) {
       else if (c.k === 'status') st.statuses[c.who] = { status: c.status, msg: c.msg };
       else if (c.k === 'voice') st.voice[`${c.server}/${c.channel}`] = c.names;
       else if (c.k === 'msg') items.push(c);
+      else if (c.k === 'sns') st.sns.push({ ...c, msgId: m.id, idx: i, line: cmds.indexOf(c), at: st.clockMin });
     }
     items.forEach((c, line) => st.story.push({ ...c, msgId: m.id, idx: i, line, at: st.clockMin }));
   });
@@ -260,6 +268,44 @@ export function cleanServer(s = {}) {
     auto: !!s.auto,
   };
 }
+// ── 테마(폰마다: 캐릭터에 맞게) ──
+export const STYLES = ['glossy', 'flat', 'cartoon'];
+export const FRAMES = ['silver', 'black', 'white', 'pink', 'gold'];
+const HEX = /^#[0-9a-f]{6}$/i;
+export function cleanTheme(t = {}) {
+  const r = t && typeof t === 'object' ? t : {};
+  return {
+    style: STYLES.includes(r.style) ? r.style : 'glossy',
+    palette: /^[a-z]{2,16}$/.test(r.palette || '') ? r.palette : 'lavender',
+    frame: FRAMES.includes(r.frame) ? r.frame : 'silver',
+    custom: { w1: HEX.test(r.custom?.w1 || '') ? r.custom.w1 : '#7a7ea6', w2: HEX.test(r.custom?.w2 || '') ? r.custom.w2 : '#6c6a9c', acc: HEX.test(r.custom?.acc || '') ? r.custom.acc : '#5865f2' },
+  };
+}
+// ── SNS ──
+const cleanComment = (c) => (c && typeof c.text === 'string' && c.text.trim() ? { id: str(c.id, 40) || rid('k'), from: str(c.from, 80) || 'me', text: str(c.text, 1000).trim(), at: Number.isFinite(c.at) ? c.at : null } : null);
+const cleanMeta = (m = {}) => ({
+  likes: clampInt(m.likes, 0, 9999999, 0), liked: !!m.liked,
+  comments: (Array.isArray(m.comments) ? m.comments : []).map(cleanComment).filter(Boolean).slice(-200),
+});
+export function cleanPost(p) {
+  if (!p || typeof p.text !== 'string') return null;
+  const text = str(p.text, 3000).trim();
+  const photo = str(p.photo, 200).trim();
+  if (!text && !photo) return null;
+  return {
+    id: str(p.id, 40) || rid('p'), from: str(p.from, 80) || 'me', text, photo,
+    ...cleanMeta(p),
+    at: Number.isFinite(p.at) ? p.at : null, after: str(p.after, 80), afterIdx: Number.isFinite(p.afterIdx) ? p.afterIdx : -1,
+    seq: Number.isFinite(p.seq) ? p.seq : 0, ts: Number(p.ts) || 0,
+  };
+}
+export function cleanSns(r = {}) {
+  const x = r && typeof r === 'object' ? r : {};
+  const meta = {};
+  for (const [k, v] of Object.entries(x.meta || {}).slice(-500)) if (/^s:/.test(k)) meta[str(k, 120)] = cleanMeta(v);
+  return { posts: (Array.isArray(x.posts) ? x.posts : []).map(cleanPost).filter(Boolean).slice(-600), meta, refreshedAt: Number(x.refreshedAt) || 0 };
+}
+
 export function cleanPhone(raw, chatId = '') {
   const r = raw && typeof raw === 'object' ? raw : {};
   const people = {};
@@ -269,7 +315,7 @@ export function cleanPhone(raw, chatId = '') {
     at: Number.isFinite(m.at) ? m.at : null, after: str(m.after, 80), afterIdx: Number.isFinite(m.afterIdx) ? m.afterIdx : -1,
     seq: Number.isFinite(m.seq) ? m.seq : 0, ts: Number.isFinite(m.ts) ? m.ts : 0,
   }));
-  const seq = Math.max(Number(r.seq) || 0, ...msgs.map((m) => m.seq), 0);
+  const seq = Math.max(Number(r.seq) || 0, ...msgs.map((m) => m.seq), ...(Array.isArray(r.sns?.posts) ? r.sns.posts.map((x) => Number(x?.seq) || 0) : []), 0);
   return {
     v: 1,
     chatId: str(r.chatId || chatId, 80),
@@ -284,6 +330,8 @@ export function cleanPhone(raw, chatId = '') {
       ...(typeof e.place === 'string' ? { place: str(e.place, 120) } : {}),
       why: str(e.why, 60), ts: Number(e.ts) || 0,
     })).slice(-400),
+    theme: cleanTheme(r.theme),
+    sns: cleanSns(r.sns),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
     seq,
   };
@@ -440,6 +488,132 @@ export function threadTitle(view, key) {
 }
 export const nameOf = (view, phone, id) => (id === 'me' ? phone.me.nick : view.people[id]?.nick || view.people[id]?.name || '?');
 
+const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
+// ── SNS 보기 ──
+// 작성자 이름 → id. 나면 'me', 아는 사람이면 그 id, 아니면 'x:이름'(피드에서만 보이는 계정, 사람 목록에 넣지 않음)
+export function snsAuthor(view, phone, name, personaName = '') {
+  const n = String(name || '').replace(/^[@*]+|\*+$/g, '').trim();
+  if (!n) return '';
+  if (isMeName(phone, n, personaName)) return 'me';
+  return findPerson({ people: view.people }, n)?.id || `x:${n.slice(0, 40)}`;
+}
+export const snsName = (view, phone, id) => (id === 'me' ? phone.me.nick : id.startsWith('x:') && !view.people[id] ? id.slice(2) : nameOf(view, phone, id));
+// 본편 SNS 글 + 폰 SNS 글 → 최신순
+export function buildSnsView(phone, fold, view, personaName = '') {
+  const idxOf = makeIdxOf(fold.ids);
+  const out = [];
+  for (const s of fold.sns || []) {
+    const from = snsAuthor(view, phone, s.from, personaName);
+    if (!from) continue;
+    const id = `s:${s.msgId}:${s.line}`;
+    out.push({ id, from, text: s.text, photo: s.photo, ...cleanMeta(phone.sns.meta[id] || {}), at: s.at, src: 'story', pos: s.idx * 1000 + s.line });
+  }
+  for (const p of phone.sns.posts) out.push({ ...p, src: 'phone', pos: idxOf(p.after, p.afterIdx) * 1000 + 500 + p.seq / 1e6 });
+  // 시각이 있으면 시각, 없으면 놓인 자리로
+  out.sort((a, b) => (a.at != null && b.at != null && a.at !== b.at ? b.at - a.at : b.pos - a.pos));
+  return out;
+}
+
+// 모델 출력(피드) 줄 형식:
+// [글 -35] 이름: 본문        ← -35 = 35분 전(생략하면 방금). 다음 줄들(태그 없음)은 본문에 이어 붙음
+// [사진] 설명                ← 바로 앞 글에 붙은 사진
+// [좋아요] 12
+// [댓글] 이름: 글
+const TAG_LINE = /^\s*\[\s*(글|사진|좋아요|댓글)\s*(?:([-+]?\s*\d{1,4})\s*(분|시간)?)?\s*\]\s*(.*)$/;
+export function parseFeed(text) {
+  const posts = [];
+  let cur = null;
+  for (const raw of String(text || '').replace(/```[a-z]*\n?|```/gi, '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = line.match(TAG_LINE);
+    if (!m) { if (cur && !cur.comments.length && line.length < 800 && !/^[<(]/.test(line)) cur.text += `\n${line}`; continue; }
+    const [, tag, num, unit, rest] = m;
+    if (tag === '글') {
+      const nm = rest.match(/^([^:：\n]{1,40}?)\s*[:：]\s*(.*)$/);
+      if (!nm) { cur = null; continue; }
+      const ago = num ? Math.abs(parseInt(num.replace(/\s/g, ''), 10)) * (unit === '시간' ? 60 : 1) : 0;
+      cur = { name: nm[1].trim(), ...splitPhoto(nm[2]), likes: null, comments: [], ago: Math.min(ago, 60 * 24 * 7) };
+      posts.push(cur);
+    } else if (!cur) continue;
+    else if (tag === '사진') cur.photo = rest.replace(/^[:：]\s*/, '').trim().slice(0, 200);
+    else if (tag === '좋아요') cur.likes = clampInt(String(rest || num || '').replace(/[^\d]/g, ''), 0, 9999999, 0);
+    else if (tag === '댓글') { const cm = rest.match(/^([^:：\n]{1,40}?)\s*[:：]\s*(.+)$/); if (cm) cur.comments.push({ name: cm[1].trim(), text: cm[2].trim().slice(0, 600) }); }
+  }
+  return posts.filter((p) => p.text.trim() || p.photo).map((p) => ({ ...p, text: p.text.trim().slice(0, 2000) })).slice(0, 8);
+}
+// 반응(내 글·댓글에): [좋아요] n / [댓글] 이름: 글
+export function parseReactions(text) {
+  const r = { likes: null, comments: [] };
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const m = raw.trim().match(TAG_LINE);
+    if (!m) continue;
+    if (m[1] === '좋아요') r.likes = clampInt(String(m[4] || m[2] || '').replace(/[^\d]/g, ''), 0, 9999999, 0);
+    else if (m[1] === '댓글') { const cm = m[4].match(/^([^:：\n]{1,40}?)\s*[:：]\s*(.+)$/); if (cm) r.comments.push({ name: cm[1].trim(), text: cm[2].trim().slice(0, 600) }); }
+  }
+  r.comments = r.comments.slice(0, 8);
+  return r;
+}
+export function snsPostLine(view, phone, p, { comments = 3 } = {}) {
+  const head = `${p.at != null ? `${fmtHM(p.at)} ` : ''}${snsName(view, phone, p.from)}: ${cut(p.text, 400)}${p.photo ? ` [사진: ${cut(p.photo, 120)}]` : ''}`;
+  const tail = [`♥${p.likes || 0}`, ...p.comments.slice(-comments).map((c) => `${snsName(view, phone, c.from)} "${cut(c.text, 120)}"`)];
+  return `${head} (${tail.join(' / ')})`;
+}
+const SNS_RULES = [
+  '- 실제 SNS(인스타·X 같은 곳)에 올라가는 글만 쓴다. 지문·행동 묘사·내레이션 금지. 해시태그, 이모지, 줄임말은 인물에 맞게.',
+  '- 인물의 말투·성격·관계를 카드대로 지킨다. 공개된 피드이므로 DM에서만 한 비밀은 올리지 않는다.',
+  '- 폰 주인의 글·댓글은 쓰지 않는다.',
+];
+export function buildFeedMessages({ view, phone, cards, recentStory, clock, personaName, feed }) {
+  const known = Object.values(view.people).filter((p) => !p.auto).map((p) => p.name);
+  const sys = [
+    `너는 ${phone.me.nick}(${personaName || phone.me.name})의 폰 속 SNS 피드를 채운다. 폰 주인이 팔로우하는 사람들의 새 글 2~4개를 쓴다.`,
+    `올릴 수 있는 사람: ${known.join(', ') || '(없음)'}. 그 밖에 자연스러우면 동네 가게·지인 같은 계정 1개까지.`,
+    '',
+    '출력 형식 — 이 줄들만 쓴다:',
+    '[글 -분] 이름: 본문      (-분 = 지금으로부터 몇 분 전에 올렸는지. 0~600)',
+    '[사진] 사진 설명          (사진이 있으면, 한 줄)',
+    '[좋아요] 숫자',
+    '[댓글] 이름: 댓글         (0~3개, 올릴 수 있는 사람 또는 그 글을 볼 만한 사람)',
+    '',
+    ...SNS_RULES,
+    '- 지금 시각과 각자의 생활·본편 상황에 맞는 글을 쓴다. 이미 피드에 있는 글을 되풀이하지 않는다.',
+  ].join('\n');
+  const ctx = [
+    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
+    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
+    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    phone.memory.notes.length ? `[폰 기억]\n${phone.memory.notes.slice(-20).map((n) => `- ${n}`).join('\n')}` : '',
+    `[지금 피드(최신순)]\n${feed.slice(0, 12).map((p) => snsPostLine(view, phone, p, { comments: 2 })).join('\n') || '(아직 없음)'}`,
+  ].filter(Boolean).join('\n\n');
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n새 글만 형식대로 써라.` }];
+}
+// 반응 요청: kind = 'post'(내 글에 좋아요·댓글) | 'comment'(내 댓글에 답글)
+export function buildReactMessages({ view, phone, cards, recentStory, clock, personaName, post, kind }) {
+  const known = Object.values(view.people).filter((p) => !p.auto).map((p) => p.name);
+  const author = snsName(view, phone, post.from);
+  const sys = [
+    `너는 SNS 속 인물들을 연기한다. 폰 주인은 ${phone.me.nick}(${personaName || phone.me.name}).`,
+    kind === 'post'
+      ? `폰 주인이 방금 올린 글에 팔로워들이 반응한다. 좋아요 수와 댓글 0~4개를 쓴다. 댓글은 알 만한 사람만: ${known.join(', ') || '(없음)'}.`
+      : `폰 주인이 「${author}」의 글에 댓글을 달았다. ${post.from === 'me' ? '' : `${author}(글쓴이)가 답글을 다는 게 자연스러우면 단다. `}다른 사람이 끼는 건 자연스러울 때만. 답할 게 없으면 "(답 없음)".`,
+    '',
+    '출력 형식 — 이 줄들만 쓴다:',
+    ...(kind === 'post' ? ['[좋아요] 숫자'] : []),
+    '[댓글] 이름: 댓글',
+    '',
+    ...SNS_RULES,
+  ].join('\n');
+  const ctx = [
+    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
+    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
+    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    `[글] ${snsPostLine(view, phone, post, { comments: 0 })}`,
+    post.comments.length ? `[댓글 지금까지]\n${post.comments.slice(-12).map((c) => `${snsName(view, phone, c.from)}: ${c.text}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
+}
+
 // ── 답장 생성 ──
 export const REPLY_RE = /^\s*(?:\[\s*\+?\s*(\d{1,3})\s*분?\s*\]\s*)?([^:：\n[\]]{1,40}?)\s*[:：]\s*(.+?)\s*$/;
 // 모델 출력 → [{from(사람 id), text, add(분)}]. 참가자 이름이 아니면 버린다.
@@ -463,7 +637,6 @@ export function parseReply(text, view, partIds) {
   return out.slice(0, 12);
 }
 
-const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
 export function threadLines(view, phone, list, { limit = 40 } = {}) {
   const pick = list.slice(-limit);
   let day = '';
@@ -526,7 +699,7 @@ export function buildOrganizeMessages({ view, phone, targets }) {
 export const parseNotes = (text) => String(text || '').split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter((l) => l && l.length > 3).slice(0, 12).map((l) => l.slice(0, 300));
 
 // ── 본편에 넣을 글 ──
-export function buildInjection({ view, phone, fold, clock, personaName, recentLimit = 30 }) {
+export function buildInjection({ view, phone, fold, clock, personaName, recentLimit = 30, sns = [] }) {
   const me = personaName || phone.me.name;
   const idxOf = makeIdxOf(fold.ids);
   const lastAssistant = (() => { for (let i = fold.ids.length - 1; i >= 0; i--) if (fold.roles?.[i] === 'assistant') return i; return -1; })();
@@ -550,6 +723,10 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
       lines.push(`[${threadTitle(view, k)} — 아는 사람: ${who.join(', ')}]`, threadLines(view, phone, list, { limit: recentLimit }).replace(/^(\d\d:\d\d )?나:/gm, `$1${me}:`));
     }
   }
+  const snsShown = sns.filter((p) => p.src === 'phone' || p.comments.length || p.liked).slice(0, 6);
+  if (snsShown.length) {
+    lines.push('', 'SNS(최근, 공개 피드 — 팔로우하는 사람은 봤을 수 있다):', ...snsShown.map((p) => snsPostLine(view, phone, p).replace(/^((?:\d\d:\d\d )?)나:/, `$1${me}:`)));
+  }
   lines.push(
     '',
     '규칙:',
@@ -561,7 +738,7 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
       '기록 — 시간·장소는 스토리그룹 상태 블록(<state_update>)의 시간·장소 줄을 커넥트폰도 함께 읽는다(시계는 하나). 그 줄의 시간은 위 "지금"(폰에서 흐른 시간 포함)에서 이어서, "2026년 3월 14일(토) 23:40"처럼 시:분까지 적는다.',
       '이번 응답에서 폰으로 메시지가 오갔거나 상태가 바뀌었을 때만, 응답 맨 끝에 아래 블록을 따로 붙인다(화면에서는 숨겨진다). 없으면 붙이지 않는다:',
       '<connect>',
-      `DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글   (한 줄에 하나)`,
+      `DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명]   (한 줄에 하나)`,
       '상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름   (바뀌었을 때만)',
       '</connect>',
     ] : [
@@ -569,7 +746,7 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
       '<connect>',
       '시간: YYYY-MM-DD HH:MM  ← 이번 응답이 끝나는 시점. 필수',
       `장소: ${me}가 있는 곳`,
-      `(이번 응답에서 폰으로 메시지가 오갔을 때만, 한 줄에 하나) DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글`,
+      `(이번 응답에서 폰으로 메시지가 오갔거나 SNS에 글이 올라왔을 때만, 한 줄에 하나) DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명]`,
       '(바뀌었을 때만) 상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름',
       '</connect>',
     ]),
@@ -590,7 +767,9 @@ export function blockSummary(content) {
   const body = [...String(content || '').matchAll(BLOCK_RE)].map((x) => x[1]).join('\n');
   const cmds = parseBlock(body);
   const msgs = cmds.filter((c) => c.k === 'msg');
+  const posts = cmds.filter((c) => c.k === 'sns');
   const time = cmds.find((c) => c.k === 'time');
+  if (!msgs.length && posts.length) return `📱 ${time ? `${time.v.replace(/^.*?(\d{1,2}:\d{2}).*$/, '$1')} · ` : ''}SNS 새 글 ${posts.length}개 (${[...new Set(posts.map((p) => p.from))].join(', ')})`;
   if (!msgs.length) return '';
   const who = [...new Set(msgs.map((m) => (m.kind === 'ch' ? `#${m.channel}` : ME_WORDS.includes(m.from) ? m.to || m.from : m.from)))].join(', ');
   return `📱 ${time ? `${time.v.replace(/^.*?(\d{1,2}:\d{2}).*$/, '$1')} · ` : ''}폰 메시지 ${msgs.length}통 (${who})`;
@@ -613,6 +792,7 @@ const cleanSettings = (s = {}) => ({
   sendMinutes: clampInt(s.sendMinutes, 0, 30, DEFAULTS.sendMinutes),
   temperature: Math.min(2, Math.max(0, Number.isFinite(Number(s.temperature)) ? Number(s.temperature) : DEFAULTS.temperature)),
   maxTokens: clampInt(s.maxTokens, 200, 8000, DEFAULTS.maxTokens),
+  defaultTheme: s.defaultTheme ? cleanTheme(s.defaultTheme) : null,
 });
 
 export function start(api) {
@@ -698,7 +878,8 @@ export function start(api) {
     const persona = await personaOf(user, phone?.me.personaId);
     if (!phone) {
       if (!create) return { chat, phone: null, persona };
-      phone = cleanPhone({ chatId, me: cleanMe({ personaId: persona?.id || '', name: persona?.name || '나' }) }, chatId);
+      const st = await loadSettings(user);
+      phone = cleanPhone({ chatId, me: cleanMe({ personaId: persona?.id || '', name: persona?.name || '나' }), theme: st.defaultTheme || undefined }, chatId);
       await syncCast(phone, chat, user);
       await savePhone(phone, user);
     } else if (await syncCast(phone, chat, user)) await savePhone(phone, user);
@@ -707,7 +888,8 @@ export function start(api) {
     const personaName = persona?.name || phone.me.name;
     const view = buildView(phone, fold, personaName);
     const clock = clockNow(fold, phone);
-    return { chat, phone, persona, personaName, msgs: list, fold, view, clock };
+    const sns = buildSnsView(phone, fold, view, personaName);
+    return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns };
   };
 
   // 화면에 보낼 것
@@ -736,6 +918,9 @@ export function start(api) {
       clockLog: c.phone.clockLog.slice(-30).reverse(),
       memory: { notes: c.phone.memory.notes, pending: c.phone.msgs.filter((m) => m.seq > c.phone.memory.upto).length, at: c.phone.memory.at },
       storyBlocks: c.fold.blocks,
+      theme: c.phone.theme,
+      sns: c.sns.slice(0, 150).map(({ id, from, text, photo, likes, liked, comments, at, src }) => ({ id, from, text, photo, likes, liked, comments: comments.slice(-60), at, src })),
+      snsBusy: [...(snsBusy.get(`${user}:${c.chat.id}`) || [])],
       settings,
     };
   };
@@ -766,6 +951,92 @@ export function start(api) {
     const parts = [c?.description, c?.personality].map((x) => stripBlocks(str(x, 6000)).replace(/<!--[\s\S]*?-->/g, '').trim()).filter(Boolean);
     const t = parts.join('\n');
     return t.length > 1800 ? `${t.slice(0, 1800)}…` : t;
+  };
+
+  const cardsFor = async (c, ids, user) => {
+    const cards = [];
+    for (const pid of ids.slice(0, 6)) {
+      const p = c.view.people[pid];
+      if (!p) continue;
+      const card = p.characterId ? await getChar(p.characterId, user) : null;
+      cards.push({ name: p.name, text: [p.nick !== p.name ? `닉네임: ${p.nick}` : '', card ? cardText(card) : '', p.note ? `메모: ${p.note}` : ''].filter(Boolean).join('\n') || '(정보 없음 — 이름과 흐름에 맞게)' });
+    }
+    return cards;
+  };
+  // ── SNS 생성(피드 새로고침·반응) ──
+  const snsBusy = new Map(); // `${user}:${chatId}` → Set('feed' | postId)
+  const snsJob = async (chatId, user, key, fn) => {
+    const bk = `${user}:${chatId}`;
+    if (!snsBusy.has(bk)) snsBusy.set(bk, new Set());
+    const set = snsBusy.get(bk);
+    if (set.has(key)) return;
+    set.add(key);
+    push(user, chatId);
+    try { await fn(); } catch (e) {
+      log('warn', `SNS 생성 실패 — ${e?.message || e}`);
+      try { api.sendToFrontend({ type: 'error', chatId, error: `SNS: ${e?.message || e}` }, user); } catch {}
+    } finally { set.delete(key); push(user, chatId); }
+  };
+  const castIds = (c) => {
+    const ids = Object.keys(c.phone.people);
+    return [...ids.filter((x) => x.startsWith('c:')), ...ids.filter((x) => !x.startsWith('c:'))];
+  };
+  const snsRefresh = (chatId, user) => snsJob(chatId, user, 'feed', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) throw new Error('폰이 없습니다.');
+    const cards = await cardsFor(c, castIds(c), user);
+    const text = await callLLM(user, buildFeedMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings);
+    const posts = parseFeed(text);
+    if (!posts.length) { log('info', `피드 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const phone = cc.phone;
+      const now = cc.clock.min;
+      const pos = { after: cc.fold.ids[cc.fold.ids.length - 1] || '', afterIdx: cc.fold.ids.length - 1 };
+      for (const p of posts.sort((a, b) => b.ago - a.ago)) {
+        const from = snsAuthor(cc.view, phone, p.name, cc.personaName);
+        if (!from || from === 'me') continue;
+        const at = now != null ? now - p.ago : null;
+        const comments = p.comments.map((k, i) => ({ from: snsAuthor(cc.view, phone, k.name, cc.personaName), text: k.text, at: at != null ? Math.min(now, at + 3 * (i + 1)) : null })).filter((k) => k.from && k.from !== 'me');
+        phone.seq += 1;
+        const post = cleanPost({ from, text: p.text, photo: p.photo, likes: p.likes ?? Math.max(comments.length, Math.round(Math.random() * 30)), comments, at, ...pos, seq: phone.seq, ts: Date.now() });
+        if (post) phone.sns.posts.push(post);
+      }
+      phone.sns.refreshedAt = Date.now();
+      await savePhone(phone, user);
+    });
+  });
+  const snsReact = (chatId, user, postId, kind) => snsJob(chatId, user, postId, async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    const post = c.sns.find((x) => x.id === postId);
+    if (!post) return;
+    const ids = [...new Set([post.from, ...post.comments.map((k) => k.from), ...castIds(c)].filter((x) => x && x !== 'me' && c.view.people[x]))];
+    const cards = await cardsFor(c, ids, user);
+    const text = await callLLM(user, buildReactMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, post, kind }), settings);
+    const r = parseReactions(text);
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const target = postId.startsWith('s:') ? (cc.phone.sns.meta[postId] ||= { likes: post.likes, liked: post.liked, comments: [] }) : cc.phone.sns.posts.find((x) => x.id === postId);
+      if (!target) return;
+      if (kind === 'post' && r.likes != null) target.likes = Math.max(target.likes || 0, r.likes) + (target.liked ? 1 : 0);
+      for (const k of r.comments) {
+        const from = snsAuthor(cc.view, cc.phone, k.name, cc.personaName);
+        if (!from || from === 'me') continue;
+        target.comments.push({ id: rid('k'), from, text: k.text, at: cc.clock.min });
+      }
+      await savePhone(cc.phone, user);
+    });
+  });
+  // 글 찾기: 폰 글이면 그 글, 본편 글이면 meta(없으면 만듦)
+  const snsTarget = (c, postId) => {
+    if (String(postId).startsWith('s:')) {
+      const v = c.sns.find((x) => x.id === postId);
+      if (!v) return null;
+      return (c.phone.sns.meta[postId] ||= { likes: v.likes, liked: v.liked, comments: [...v.comments] });
+    }
+    return c.phone.sns.posts.find((x) => x.id === postId) || null;
   };
 
   const doReply = async (chatId, key, user) => {
@@ -1004,7 +1275,75 @@ export function start(api) {
       const settings = await loadSettings(user);
       const c = await ctxOf(chatId, user);
       if (!c.phone) return { text: '' };
-      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit }) };
+      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns }) };
+    },
+    async saveTheme({ chatId, theme, asDefault }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        c.phone.theme = cleanTheme({ ...c.phone.theme, ...theme });
+        await savePhone(c.phone, user);
+        if (asDefault) await writeJson(SETTINGS, cleanSettings({ ...(await loadSettings(user)), defaultTheme: c.phone.theme }), user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async snsPost({ chatId, text, photo }, user) {
+      const body = str(text, 3000).trim();
+      const ph = str(photo, 200).trim();
+      if (!body && !ph) throw new Error('올릴 글이 없습니다.');
+      const id = await serial(user, async () => {
+        const settings = await loadSettings(user);
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        if (settings.sendMinutes) logAdd(c.phone, c.fold, settings.sendMinutes, 'SNS');
+        c.phone.seq += 1;
+        const post = cleanPost({ from: 'me', text: body, photo: ph, at: c.clock.known ? c.clock.min + settings.sendMinutes : null, after: c.fold.ids[c.fold.ids.length - 1] || '', afterIdx: c.fold.ids.length - 1, seq: c.phone.seq, ts: Date.now() });
+        c.phone.sns.posts.push(post);
+        await savePhone(c.phone, user);
+        return post.id;
+      });
+      snsReact(chatId, user, id, 'post');
+      return { ...(await publicState(await ctxOf(chatId, user), user)), postId: id };
+    },
+    async snsLike({ chatId, postId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const t = snsTarget(c, postId);
+        if (!t) throw new Error('글을 찾지 못했습니다.');
+        t.liked = !t.liked;
+        t.likes = Math.max(0, (t.likes || 0) + (t.liked ? 1 : -1));
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async snsComment({ chatId, postId, text }, user) {
+      const body = str(text, 1000).trim();
+      if (!body) throw new Error('댓글이 비었습니다.');
+      const r = await serial(user, async () => {
+        const settings = await loadSettings(user);
+        const c = await ctxOf(chatId, user);
+        const t = snsTarget(c, postId);
+        if (!t) throw new Error('글을 찾지 못했습니다.');
+        if (settings.sendMinutes) logAdd(c.phone, c.fold, settings.sendMinutes, 'SNS 댓글');
+        t.comments.push({ id: rid('k'), from: 'me', text: body, at: c.clock.known ? c.clock.min + settings.sendMinutes : null });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+      snsReact(chatId, user, postId, 'comment');
+      return r;
+    },
+    async snsRefresh({ chatId }, user) {
+      snsRefresh(chatId, user);
+      return { started: true };
+    },
+    async snsDelete({ chatId, postId, commentId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (commentId) { const t = snsTarget(c, postId); if (t) t.comments = t.comments.filter((k) => k.id !== commentId); }
+        else c.phone.sns.posts = c.phone.sns.posts.filter((x) => x.id !== postId);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
     },
     async settings(_p, user) {
       return { settings: await loadSettings(user), connections: (await connList(user)).map((x) => ({ id: x.id, name: x.name, model: x.model || '' })) };
@@ -1044,7 +1383,7 @@ export function start(api) {
       const c = await ctxOf(chatId, user, { msgs: cutToPrompt(all, messages, context.generationType) });
       if (!c.phone) return messages;
       const persona = context.personaId ? await personaOf(user, context.personaId) : null;
-      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit });
+      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns });
       return [...messages, { role: 'system', content: text }];
     } catch (e) {
       if (e?.name === 'AbortError') throw e;

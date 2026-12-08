@@ -184,3 +184,25 @@ test('스토리그룹 상태 블록: 시간·장소를 같은 시계로', () => 
   // 답장 생성에 넘기는 본편 글에서는 상태 블록을 뺀다
   assert.equal(stripBlocks('본문\n<state_update>\n시간: x\n</state_update>'), '본문');
 });
+
+test('SNS: 본편 블록·피드 줄·반응 줄', async () => {
+  const { parseFeed, parseReactions, buildSnsView, cleanTheme } = await import('../src/core.js');
+  const f = foldChat([{ id: 'a1', role: 'assistant', content: 'x\n<connect>\n시간: 2026-03-14 23:40\nSNS 콜백: 마감 끝 [사진: 모니터 세 대]\n</connect>' }]);
+  assert.equal(f.sns.length, 1);
+  assert.equal(f.sns[0].photo, '모니터 세 대');
+  const posts = parseFeed('[글 -2시간] 콜백: 오늘 세션 준비\n대사 써야 됨\n[사진] 주사위\n[좋아요] 7\n[댓글] 망고: 화이팅\n[댓글] 하루: 나도 감\n아무 말\n[글] 이상한줄');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].ago, 120);
+  assert.equal(posts[0].text, '오늘 세션 준비\n대사 써야 됨');
+  assert.equal(posts[0].comments.length, 2);
+  assert.deepEqual(parseReactions('[좋아요] 1,204\n[댓글] 콜백: ㅋㅋ'), { likes: 1204, comments: [{ name: '콜백', text: 'ㅋㅋ' }] });
+  const phone = cleanPhone({ chatId: 'c', me: { nick: '하루' }, people: { 'c:cb': { id: 'c:cb', name: '콜백' } }, sns: { posts: [{ id: 'p1', from: 'me', text: '야식', at: f.clockMin + 5, seq: 1 }] } });
+  const view = buildView(phone, f, '하루');
+  const feed = buildSnsView(phone, f, view, '하루');
+  assert.deepEqual(feed.map((p) => [p.from, p.src]), [['me', 'phone'], ['c:cb', 'story']]);
+  assert.deepEqual(cleanTheme({ style: 'cartoon', palette: 'peach', frame: 'nope' }).frame, 'silver');
+  const inj = buildInjection({ view, phone, fold: f, clock: clockNow(f, phone), personaName: '하루', sns: feed });
+  assert.match(inj, /SNS\(최근/);
+  assert.match(inj, /하루: 야식/);
+  assert.match(inj, /SNS 이름: 글 \[사진: 설명\]/);
+});

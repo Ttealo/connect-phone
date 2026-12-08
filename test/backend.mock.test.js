@@ -158,3 +158,44 @@ test('폰 주인 = 채팅 페르소나, 바뀌면 알림 후 바꾸기', async (
   assert.equal(s.me.nick, '시드');
   assert.equal(s.personaMismatch, '');
 });
+
+test('SNS: 새로고침·내 글 반응·본편 글 좋아요/댓글·테마', async () => {
+  const h = fakeHost({ replies: [
+    '[글 -30] 콜백: 오늘 세션 준비 끝\n[사진] 지도\n[좋아요] 9\n[댓글] 망고: 오오\n[글 -5] 동네빵집: 소금빵 나왔어요',
+    '[좋아요] 4\n[댓글] 콜백: 늦게 자네',
+    '[댓글] 콜백: ㅇㅇ 고마워',
+  ] });
+  start(h.api);
+  h.messages.chat1.push({ id: 'a2', role: 'assistant', content: '본문\n<connect>\nSNS 콜백: 자료 정리 [사진: 노트]\n</connect>' });
+  await h.ask('state', { chatId: 'chat1', create: true });
+  const wait = async (pred) => { for (let i = 0; i < 200; i++) { const s = await h.ask('state', { chatId: 'chat1' }); if (pred(s)) return s; await new Promise((r) => setTimeout(r, 5)); } throw new Error('시간 초과'); };
+  await h.ask('snsRefresh', { chatId: 'chat1' });
+  let s = await wait((x) => x.sns.length >= 3 && !x.snsBusy.length);
+  const cb = s.sns.find((p) => p.text === '오늘 세션 준비 끝');
+  assert.equal(cb.from, 'c:cb');
+  assert.equal(cb.at, s.clock.min - 30);
+  assert.equal(cb.likes, 9);
+  assert.deepEqual(cb.comments.map((k) => k.from), ['x:망고']); // 이 폰에 없는 사람은 피드 계정으로만
+  assert.ok(s.sns.some((p) => p.from === 'x:동네빵집'));
+  // 내 글 → 반응
+  const r = await h.ask('snsPost', { chatId: 'chat1', text: '야식 먹는 중', photo: '컵라면' });
+  s = await wait((x) => x.sns.find((p) => p.id === r.postId)?.comments.length);
+  const mine = s.sns.find((p) => p.id === r.postId);
+  assert.equal(mine.likes, 4);
+  assert.equal(mine.comments[0].text, '늦게 자네');
+  // 본편 글에 좋아요·댓글 → 답글
+  const story = s.sns.find((p) => p.src === 'story');
+  s = await h.ask('snsLike', { chatId: 'chat1', postId: story.id });
+  assert.equal(s.sns.find((p) => p.id === story.id).liked, true);
+  await h.ask('snsComment', { chatId: 'chat1', postId: story.id, text: '정리 잘했네' });
+  s = await wait((x) => x.sns.find((p) => p.id === story.id).comments.length === 2);
+  assert.deepEqual(s.sns.find((p) => p.id === story.id).comments.map((k) => k.from), ['me', 'c:cb']);
+  // 본편 주입에 SNS
+  const out = await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' });
+  assert.match(out.at(-1).content, /하루: 야식 먹는 중 \[사진: 컵라면\]/);
+  // 테마: 폰마다 + 기본값
+  s = await h.ask('saveTheme', { chatId: 'chat1', theme: { style: 'cartoon', palette: 'peach', frame: 'pink' }, asDefault: true });
+  assert.deepEqual([s.theme.style, s.theme.palette, s.theme.frame], ['cartoon', 'peach', 'pink']);
+  s = await h.ask('state', { chatId: 'group1', create: true });
+  assert.equal(s.theme.palette, 'peach');
+});

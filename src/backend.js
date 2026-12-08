@@ -2,6 +2,7 @@ import {
   cleanPhone, cleanMe, cleanPerson, cleanServer, foldChat, buildView, clockNow, logAdd, logSet, threadKey, splitThread, participants,
   parseReply, buildReplyMessages, buildInjection, organizeTargets, buildOrganizeMessages, parseNotes, recentStoryText, stripBlocks,
   hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle,
+  cleanTheme, buildSnsView, parseFeed, parseReactions, buildFeedMessages, buildReactMessages, snsAuthor, cleanPost,
 } from './core.js';
 
 // 커넥트폰 백엔드. 2026-12-08 Claude.
@@ -20,6 +21,7 @@ const cleanSettings = (s = {}) => ({
   sendMinutes: clampInt(s.sendMinutes, 0, 30, DEFAULTS.sendMinutes),
   temperature: Math.min(2, Math.max(0, Number.isFinite(Number(s.temperature)) ? Number(s.temperature) : DEFAULTS.temperature)),
   maxTokens: clampInt(s.maxTokens, 200, 8000, DEFAULTS.maxTokens),
+  defaultTheme: s.defaultTheme ? cleanTheme(s.defaultTheme) : null,
 });
 
 export function start(api) {
@@ -105,7 +107,8 @@ export function start(api) {
     const persona = await personaOf(user, phone?.me.personaId);
     if (!phone) {
       if (!create) return { chat, phone: null, persona };
-      phone = cleanPhone({ chatId, me: cleanMe({ personaId: persona?.id || '', name: persona?.name || '나' }) }, chatId);
+      const st = await loadSettings(user);
+      phone = cleanPhone({ chatId, me: cleanMe({ personaId: persona?.id || '', name: persona?.name || '나' }), theme: st.defaultTheme || undefined }, chatId);
       await syncCast(phone, chat, user);
       await savePhone(phone, user);
     } else if (await syncCast(phone, chat, user)) await savePhone(phone, user);
@@ -114,7 +117,8 @@ export function start(api) {
     const personaName = persona?.name || phone.me.name;
     const view = buildView(phone, fold, personaName);
     const clock = clockNow(fold, phone);
-    return { chat, phone, persona, personaName, msgs: list, fold, view, clock };
+    const sns = buildSnsView(phone, fold, view, personaName);
+    return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns };
   };
 
   // 화면에 보낼 것
@@ -143,6 +147,9 @@ export function start(api) {
       clockLog: c.phone.clockLog.slice(-30).reverse(),
       memory: { notes: c.phone.memory.notes, pending: c.phone.msgs.filter((m) => m.seq > c.phone.memory.upto).length, at: c.phone.memory.at },
       storyBlocks: c.fold.blocks,
+      theme: c.phone.theme,
+      sns: c.sns.slice(0, 150).map(({ id, from, text, photo, likes, liked, comments, at, src }) => ({ id, from, text, photo, likes, liked, comments: comments.slice(-60), at, src })),
+      snsBusy: [...(snsBusy.get(`${user}:${c.chat.id}`) || [])],
       settings,
     };
   };
@@ -173,6 +180,92 @@ export function start(api) {
     const parts = [c?.description, c?.personality].map((x) => stripBlocks(str(x, 6000)).replace(/<!--[\s\S]*?-->/g, '').trim()).filter(Boolean);
     const t = parts.join('\n');
     return t.length > 1800 ? `${t.slice(0, 1800)}…` : t;
+  };
+
+  const cardsFor = async (c, ids, user) => {
+    const cards = [];
+    for (const pid of ids.slice(0, 6)) {
+      const p = c.view.people[pid];
+      if (!p) continue;
+      const card = p.characterId ? await getChar(p.characterId, user) : null;
+      cards.push({ name: p.name, text: [p.nick !== p.name ? `닉네임: ${p.nick}` : '', card ? cardText(card) : '', p.note ? `메모: ${p.note}` : ''].filter(Boolean).join('\n') || '(정보 없음 — 이름과 흐름에 맞게)' });
+    }
+    return cards;
+  };
+  // ── SNS 생성(피드 새로고침·반응) ──
+  const snsBusy = new Map(); // `${user}:${chatId}` → Set('feed' | postId)
+  const snsJob = async (chatId, user, key, fn) => {
+    const bk = `${user}:${chatId}`;
+    if (!snsBusy.has(bk)) snsBusy.set(bk, new Set());
+    const set = snsBusy.get(bk);
+    if (set.has(key)) return;
+    set.add(key);
+    push(user, chatId);
+    try { await fn(); } catch (e) {
+      log('warn', `SNS 생성 실패 — ${e?.message || e}`);
+      try { api.sendToFrontend({ type: 'error', chatId, error: `SNS: ${e?.message || e}` }, user); } catch {}
+    } finally { set.delete(key); push(user, chatId); }
+  };
+  const castIds = (c) => {
+    const ids = Object.keys(c.phone.people);
+    return [...ids.filter((x) => x.startsWith('c:')), ...ids.filter((x) => !x.startsWith('c:'))];
+  };
+  const snsRefresh = (chatId, user) => snsJob(chatId, user, 'feed', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) throw new Error('폰이 없습니다.');
+    const cards = await cardsFor(c, castIds(c), user);
+    const text = await callLLM(user, buildFeedMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings);
+    const posts = parseFeed(text);
+    if (!posts.length) { log('info', `피드 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const phone = cc.phone;
+      const now = cc.clock.min;
+      const pos = { after: cc.fold.ids[cc.fold.ids.length - 1] || '', afterIdx: cc.fold.ids.length - 1 };
+      for (const p of posts.sort((a, b) => b.ago - a.ago)) {
+        const from = snsAuthor(cc.view, phone, p.name, cc.personaName);
+        if (!from || from === 'me') continue;
+        const at = now != null ? now - p.ago : null;
+        const comments = p.comments.map((k, i) => ({ from: snsAuthor(cc.view, phone, k.name, cc.personaName), text: k.text, at: at != null ? Math.min(now, at + 3 * (i + 1)) : null })).filter((k) => k.from && k.from !== 'me');
+        phone.seq += 1;
+        const post = cleanPost({ from, text: p.text, photo: p.photo, likes: p.likes ?? Math.max(comments.length, Math.round(Math.random() * 30)), comments, at, ...pos, seq: phone.seq, ts: Date.now() });
+        if (post) phone.sns.posts.push(post);
+      }
+      phone.sns.refreshedAt = Date.now();
+      await savePhone(phone, user);
+    });
+  });
+  const snsReact = (chatId, user, postId, kind) => snsJob(chatId, user, postId, async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    const post = c.sns.find((x) => x.id === postId);
+    if (!post) return;
+    const ids = [...new Set([post.from, ...post.comments.map((k) => k.from), ...castIds(c)].filter((x) => x && x !== 'me' && c.view.people[x]))];
+    const cards = await cardsFor(c, ids, user);
+    const text = await callLLM(user, buildReactMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, post, kind }), settings);
+    const r = parseReactions(text);
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const target = postId.startsWith('s:') ? (cc.phone.sns.meta[postId] ||= { likes: post.likes, liked: post.liked, comments: [] }) : cc.phone.sns.posts.find((x) => x.id === postId);
+      if (!target) return;
+      if (kind === 'post' && r.likes != null) target.likes = Math.max(target.likes || 0, r.likes) + (target.liked ? 1 : 0);
+      for (const k of r.comments) {
+        const from = snsAuthor(cc.view, cc.phone, k.name, cc.personaName);
+        if (!from || from === 'me') continue;
+        target.comments.push({ id: rid('k'), from, text: k.text, at: cc.clock.min });
+      }
+      await savePhone(cc.phone, user);
+    });
+  });
+  // 글 찾기: 폰 글이면 그 글, 본편 글이면 meta(없으면 만듦)
+  const snsTarget = (c, postId) => {
+    if (String(postId).startsWith('s:')) {
+      const v = c.sns.find((x) => x.id === postId);
+      if (!v) return null;
+      return (c.phone.sns.meta[postId] ||= { likes: v.likes, liked: v.liked, comments: [...v.comments] });
+    }
+    return c.phone.sns.posts.find((x) => x.id === postId) || null;
   };
 
   const doReply = async (chatId, key, user) => {
@@ -411,7 +504,75 @@ export function start(api) {
       const settings = await loadSettings(user);
       const c = await ctxOf(chatId, user);
       if (!c.phone) return { text: '' };
-      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit }) };
+      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns }) };
+    },
+    async saveTheme({ chatId, theme, asDefault }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        c.phone.theme = cleanTheme({ ...c.phone.theme, ...theme });
+        await savePhone(c.phone, user);
+        if (asDefault) await writeJson(SETTINGS, cleanSettings({ ...(await loadSettings(user)), defaultTheme: c.phone.theme }), user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async snsPost({ chatId, text, photo }, user) {
+      const body = str(text, 3000).trim();
+      const ph = str(photo, 200).trim();
+      if (!body && !ph) throw new Error('올릴 글이 없습니다.');
+      const id = await serial(user, async () => {
+        const settings = await loadSettings(user);
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        if (settings.sendMinutes) logAdd(c.phone, c.fold, settings.sendMinutes, 'SNS');
+        c.phone.seq += 1;
+        const post = cleanPost({ from: 'me', text: body, photo: ph, at: c.clock.known ? c.clock.min + settings.sendMinutes : null, after: c.fold.ids[c.fold.ids.length - 1] || '', afterIdx: c.fold.ids.length - 1, seq: c.phone.seq, ts: Date.now() });
+        c.phone.sns.posts.push(post);
+        await savePhone(c.phone, user);
+        return post.id;
+      });
+      snsReact(chatId, user, id, 'post');
+      return { ...(await publicState(await ctxOf(chatId, user), user)), postId: id };
+    },
+    async snsLike({ chatId, postId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const t = snsTarget(c, postId);
+        if (!t) throw new Error('글을 찾지 못했습니다.');
+        t.liked = !t.liked;
+        t.likes = Math.max(0, (t.likes || 0) + (t.liked ? 1 : -1));
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async snsComment({ chatId, postId, text }, user) {
+      const body = str(text, 1000).trim();
+      if (!body) throw new Error('댓글이 비었습니다.');
+      const r = await serial(user, async () => {
+        const settings = await loadSettings(user);
+        const c = await ctxOf(chatId, user);
+        const t = snsTarget(c, postId);
+        if (!t) throw new Error('글을 찾지 못했습니다.');
+        if (settings.sendMinutes) logAdd(c.phone, c.fold, settings.sendMinutes, 'SNS 댓글');
+        t.comments.push({ id: rid('k'), from: 'me', text: body, at: c.clock.known ? c.clock.min + settings.sendMinutes : null });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+      snsReact(chatId, user, postId, 'comment');
+      return r;
+    },
+    async snsRefresh({ chatId }, user) {
+      snsRefresh(chatId, user);
+      return { started: true };
+    },
+    async snsDelete({ chatId, postId, commentId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (commentId) { const t = snsTarget(c, postId); if (t) t.comments = t.comments.filter((k) => k.id !== commentId); }
+        else c.phone.sns.posts = c.phone.sns.posts.filter((x) => x.id !== postId);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
     },
     async settings(_p, user) {
       return { settings: await loadSettings(user), connections: (await connList(user)).map((x) => ({ id: x.id, name: x.name, model: x.model || '' })) };
@@ -451,7 +612,7 @@ export function start(api) {
       const c = await ctxOf(chatId, user, { msgs: cutToPrompt(all, messages, context.generationType) });
       if (!c.phone) return messages;
       const persona = context.personaId ? await personaOf(user, context.personaId) : null;
-      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit });
+      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns });
       return [...messages, { role: 'system', content: text }];
     } catch (e) {
       if (e?.name === 'AbortError') throw e;
