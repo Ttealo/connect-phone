@@ -4,7 +4,7 @@
 폰에서 주고받은 메시지와 흐른 시간이 본편에 그대로 이어지고, 본편에서 온 메시지는 폰에 들어온다.
 
 상태: **0.9.0 (스토리그룹 캐릭터 목록 연결 / 지침 영문화·서랍에서 지침 고쳐 쓰기 / 본편 기억·폰 흐름 정리 / 짧은 메신저 지침) 개발본.** 시험(단위·가짜 호스트·가짜 DOM) 통과. 2026-12-08 로컬 Lumiverse + DeepSeek V4.1 Flash(추론 중간)로 웹·커뮤니티·SNS·DM 실제 확인(본편 응답 생성은 아직).
-기획: [PLAN.md](PLAN.md) · 저장소: https://github.com/Ttealo/connect-phone
+구조·세팅 가이드(초보~심화): [STRUCTURE.md](STRUCTURE.md) · 기획: [PLAN.md](PLAN.md) · 저장소: https://github.com/Ttealo/connect-phone
 
 ## 1단계에 들어 있는 것
 
@@ -117,7 +117,7 @@ SNS: 피드 화면 틀은 고정, 내용은 모델이 줄 형식으로 쓰고 �
 
 ```
 node scripts/build.js        # src → dist (이어 붙이기, 의존성 없음)
-npm test                     # 단위 18 + 가짜 호스트 13 + 빌드 + 가짜 DOM 화면 69
+npm test                     # 단위 18 + 가짜 호스트 15 + 빌드 + 가짜 DOM 화면 69
 ```
 
 - src/core.js: 시각, 블록 읽기, 채팅 접기, 폰 파일 정리, 답장 줄 읽기, 본편에 넣을 글
