@@ -309,6 +309,7 @@ export function cleanCfg(c = {}) {
     dm: r.dm !== false,                         // 선톡(먼저 연락)
     dmFreq: clampInt(r.dmFreq, 1, 3, 2),        // 1 드물게 · 2 가끔 · 3 자주
     dmGap: clampInt(r.dmGap, 15, 720, 60),      // 이야기 시간 몇 분마다 한 번 살펴봄
+    storyEvery: clampInt(r.storyEvery, 0, 50, 10), // 본편 기억 갱신: 본편 메시지 몇 개마다(0 끔)
     chatLog: r.chatLog !== false,               // 폰에서 한 일을 본편 화면(마지막 메시지 아래)에 기록
     logKinds: Array.isArray(r.logKinds) ? LOG_KINDS.filter((k) => r.logKinds.includes(k)) : [...LOG_KINDS],
     hidden: [...new Set((Array.isArray(r.hidden) ? r.hidden : []).map((x) => str(x, 40).trim()).filter(Boolean))].slice(-100), // 숨긴 군중 이름
@@ -447,6 +448,8 @@ export function cleanPhone(raw, chatId = '') {
     auto: cleanAuto(r.auto),
     sns: cleanSns(r.sns),
     marks: cleanMarks(r.marks),
+    flow: cleanFlow(r.flow),
+    story: cleanStory(r.story),
     notifs: (Array.isArray(r.notifs) ? r.notifs : []).filter((n) => n && typeof n.text === 'string').map(cleanNotif).slice(-60),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
     seq,
@@ -470,6 +473,130 @@ export function cleanMarks(m) {
   }
   return out;
 }
+// ── 폰 흐름(SNS·커뮤니티·웹·뉴스를 줄거리로 압축) · 본편 기억(세계·줄거리 압축) ──
+const cleanLines = (a, n, len = 300) => (Array.isArray(a) ? a : []).map((x) => str(x, len).trim()).filter(Boolean).slice(-n);
+export function cleanFlow(f) {
+  const r = f && typeof f === 'object' ? f : {};
+  const cov = {};
+  for (const [k, v] of Object.entries(r.cov && typeof r.cov === 'object' ? r.cov : {}).slice(-800)) if (Number.isFinite(v)) cov[str(k, 120)] = v;
+  return { lines: cleanLines(r.lines, 40), cov, webSeq: Number(r.webSeq) || 0, at: Number(r.at) || 0 };
+}
+export function cleanStory(x) {
+  const r = x && typeof x === 'object' ? x : {};
+  return { world: cleanLines(r.world, 14), plot: cleanLines(r.plot, 20), upto: str(r.upto, 80), uptoIdx: Number.isFinite(r.uptoIdx) ? r.uptoIdx : -1, at: Number(r.at) || 0 };
+}
+export const FLOW_AUTO = 10; // 정리 안 된 폰 흐름이 이만큼 쌓이면 저절로 정리
+// 정리 안 된 것: 새 글·새 댓글(글마다 정리한 댓글 수를 기억), 새 검색·페이지·뉴스(seq)
+export function flowPending(phone, sns = [], comm = [], news = []) {
+  const cov = phone.flow.cov;
+  const out = { sns: [], comm: [], web: [], news: [], count: 0, cov: {}, webSeq: phone.flow.webSeq };
+  const scan = (list, prefix, bucket) => {
+    for (const p of list.slice(0, 40)) {
+      const k = `${prefix}${p.id}`;
+      const n = p.comments.length;
+      const seen = cov[k];
+      out.cov[k] = n;
+      if (seen == null && p.src === 'story' && !n) continue; // 본편에서 온 글 자체는 본편이 이미 안다
+      if (seen == null || n > seen) { out[bucket].push({ p, from: seen == null ? (p.src === 'story' ? 0 : -1) : seen }); out.count += seen == null && p.src !== 'story' ? 1 + n : n - (seen || 0); }
+    }
+  };
+  scan(sns, 's:', 'sns');
+  scan(comm, 'c:', 'comm');
+  for (const x of [...phone.web.searches, ...phone.web.pages]) if (x.seq > phone.flow.webSeq) { out.web.push(x); out.count += 1; out.webSeq = Math.max(out.webSeq, x.seq); }
+  for (const n of news) if (n.from === 'phone' && n.seq > phone.flow.webSeq) { out.news.push(n); out.count += 1; out.webSeq = Math.max(out.webSeq, n.seq); }
+  out.web.sort((a, b) => a.seq - b.seq);
+  return out;
+}
+// 정리할 새 활동(모델 입력)
+export function flowInput(view, phone, pend) {
+  const boardOf = (id) => phone.comm.boards.find((b) => b.id === id);
+  const out = [];
+  for (const { p, from } of pend.sns) out.push(from < 0 ? `[SNS] ${snsPostLine(view, phone, p, { comments: 8 })}` : `[SNS] (전에 본 글) ${snsName(view, phone, p.from)}: "${cut(p.text || p.photo, 60)}" — 새 댓글: ${p.comments.slice(from).map((k) => `${snsName(view, phone, k.from)} "${cut(k.text, 100)}"`).join(' / ')}`);
+  for (const { p: q, from } of pend.comm) { const b = boardOf(q.board); out.push(from < 0 ? `[커뮤니티:${b?.name || '?'}] ${commPostLine(b, view, phone, q, { comments: 8 })}` : `[커뮤니티:${b?.name || '?'}] (전에 본 글) 「${cut(q.title, 50)}」 — 새 댓글: ${q.comments.slice(from).map((k) => `${k.shown || '?'} "${cut(k.text, 100)}"`).join(' / ')}`); }
+  for (const w of pend.web) out.push(w.q != null && w.results ? `[웹·폰 주인만 앎] 검색 "${w.q}"${w.results.length ? ` → ${w.results.slice(0, 3).map((r) => r.title).join(', ')}` : ''}` : `[웹·폰 주인만 앎] 열어봄 「${w.title}」${w.site ? `(${w.site})` : ''}: ${cut((w.body || w.desc || '').replace(/\s+/g, ' '), 200)}`);
+  for (const n of pend.news) out.push(`[뉴스] ${n.src}: ${n.title}${n.desc ? ` — ${cut(n.desc, 100)}` : ''}`);
+  return out.join('\n');
+}
+// 본편에 넣을 짧은 줄(아직 정리 전)
+export function flowBrief(view, phone, pend, max = 6) {
+  const out = [];
+  for (const { p, from } of pend.sns) out.push(`- [SNS] ${snsName(view, phone, p.from)}: ${cut(p.text, 60)}${p.photo ? ` [사진: ${cut(p.photo, 30)}]` : ''}${p.comments.length > Math.max(0, from) ? ` (새 댓글 ${p.comments.length - Math.max(0, from)})` : ''}`);
+  for (const { p: q } of pend.comm) out.push(`- [커뮤니티:${phone.comm.boards.find((b) => b.id === q.board)?.name || '?'}] 「${cut(q.title, 40)}」${q.from === 'me' ? ' (내 글)' : ''} 댓글 ${q.comments.length}`);
+  for (const w of pend.web) out.push(w.results ? `- [웹·나만 앎] 검색 "${w.q}"` : `- [웹·나만 앎] 열어봄 「${cut(w.title, 40)}」`);
+  for (const n of pend.news) out.push(`- [뉴스] ${n.src}: ${cut(n.title, 60)}`);
+  return out.slice(-max);
+}
+export function buildFlowMessages({ phone, personaName, input, clock }) {
+  const me = personaName || phone.me.name;
+  const sys = [
+    `너는 폰 안에서 일어난 일을 이야기의 흐름으로 정리한다. 폰 주인은 ${me}(${phone.me.nick}).`,
+    '아래 "새 활동"(SNS·커뮤니티·웹·뉴스)을 2~6줄로 줄인다. 한 줄에 하나, "- [분류] 내용". 분류: SNS / 커뮤니티:게시판이름 / 웹 / 뉴스.',
+    '- 원문을 옮기지 말고 줄거리처럼 쓴다: 누가 어떤 말을 했고(핵심 말만 짧게 "…"로 인용), 누가 어떻게 반응했는지.',
+    `- ${me}가 쓴 글·댓글과 그 반응, 이름 있는 인물의 글을 먼저. 모르는 계정·군중은 "사람들은 …"처럼 묶는다.`,
+    `- 웹은 ${me}만 아는 일이라 줄 끝에 "(나만 앎)"을 붙인다. 익명 게시판의 실제 작성자는 그 사람만 안다고 적는다.`,
+    '- 사소한 것은 버리고 이야기에 쓸 만한 것(관계·소문·사건·감정)을 남긴다. 각 줄 120자 이내. 다른 말은 쓰지 않는다.',
+  ].join('\n');
+  const prev = phone.flow.lines.slice(-6);
+  return [
+    { role: 'system', content: sys },
+    { role: 'user', content: `${prev.length ? `[이전 흐름 — 이어지는 내용이면 참고]\n${prev.map((l) => `- ${l}`).join('\n')}\n\n` : ''}[새 활동 — ${clock.known ? fmtLabel(clock.min) : '시각 미정'}까지]\n${input}` },
+  ];
+}
+// 본편 기억: 기억한 곳 다음부터, 최근 keep개는 원문으로 따로 보므로 빼고
+export function storyTargets(messages, story, keep = 4, max = 40) {
+  const list = (messages || []).filter((m) => m && (m.role === 'user' || m.role === 'assistant'));
+  let start = 0;
+  if (story.upto) { const i = list.findIndex((m) => m.id === story.upto); start = i >= 0 ? i + 1 : Math.min(list.length, story.uptoIdx + 1); }
+  const end = list.length - keep;
+  return end > start ? list.slice(Math.max(start, end - max), end) : [];
+}
+export function buildStoryMessages({ story, targets, world = [], personaName, chatName = '' }) {
+  const sys = [
+    '너는 긴 롤플레이 이야기를, 그 세계의 폰 속 인물들(메신저·SNS·게시판·뉴스를 쓰는 사람들)이 참고할 수 있게 압축한다.',
+    '출력은 두 부분뿐, 다른 말은 쓰지 않는다:',
+    '[세계]',
+    '- 세계·시대·장소·조직·규칙 중 폰 속 사람들이 알 만한 것 (최대 10줄)',
+    '[줄거리]',
+    '- 지금까지 일어난 일, 시간 순 (최대 14줄)',
+    '',
+    '- 이전 줄거리를 이어받아 새 장면을 더한다. 오래된 일은 더 짧게 합친다. 마지막 줄은 지금 상황.',
+    '- 관계 변화·약속·소문이 될 만한 사건을 남기고, 비밀은 누가 아는지 적는다(예: "(헨리만 앎)").',
+    `- 주인공은 ${personaName || '나'}. 각 줄 120자 이내.`,
+  ].join('\n');
+  const body = [
+    story.world.length ? `[이전 세계]\n${story.world.map((l) => `- ${l}`).join('\n')}` : '',
+    story.plot.length ? `[이전 줄거리]\n${story.plot.map((l) => `- ${l}`).join('\n')}` : '',
+    world.length ? `[로어북 — 지금 켜진 항목]\n${world.map((w) => `### ${w.name}\n${cut(w.content, 700)}`).join('\n\n')}` : '',
+    `[새 장면${chatName ? ` — ${chatName}` : ''}]\n${targets.map((m) => `${m.role === 'user' ? personaName || '나' : m.name || '본편'}: ${cut(stripBlocks(m.content || '').trim(), 1200)}`).join('\n\n')}`,
+  ].filter(Boolean).join('\n\n');
+  return [{ role: 'system', content: sys }, { role: 'user', content: body }];
+}
+export function parseStory(text) {
+  const out = { world: [], plot: [] };
+  let cur = null;
+  for (const raw of String(text || '').replace(/```[a-z]*\n?|```/gi, '').split(/\r?\n/)) {
+    const l = raw.trim();
+    if (/^\[?\s*#*\s*세계\s*\]?\s*:?$/.test(l)) { cur = 'world'; continue; }
+    if (/^\[?\s*#*\s*줄거리\s*\]?\s*:?$/.test(l)) { cur = 'plot'; continue; }
+    const t = l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim();
+    if (cur && t.length >= 2) out[cur].push(t.slice(0, 300));
+  }
+  out.world = out.world.slice(0, 12);
+  out.plot = out.plot.slice(-16);
+  return out;
+}
+// 폰 안 생성(답장·SNS·게시판·뉴스·검색)에 줄 이야기 배경: 세계 + 줄거리 + 폰 흐름(나만 아는 웹 제외) + 최근 장면
+export function storyContext(phone, recent, { flow = true } = {}) {
+  const s = phone.story;
+  const fl = flow ? phone.flow.lines.filter((l) => !/나만 앎|\[웹/.test(l)).slice(-6) : [];
+  return [
+    s.world.length ? `(세계)\n${s.world.map((l) => `- ${l}`).join('\n')}` : '',
+    s.plot.length ? `(지금까지 줄거리)\n${s.plot.map((l) => `- ${l}`).join('\n')}` : '',
+    fl.length ? `(폰 안 최근 흐름 — SNS·커뮤니티·뉴스)\n${fl.map((l) => `- ${l}`).join('\n')}` : '',
+    recent ? `(최근 장면 원문)\n${recent}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
 // 알림: 폰 안의 새 소식 모음. go = 누르면 갈 곳
 const cleanGo = (g) => { const r = g && typeof g === 'object' ? g : {}; return Object.fromEntries(['screen', 'thread', 'view', 'id', 'board'].map((k) => [k, str(r[k], 120)]).filter(([, v]) => v)); };
 export const cleanNotif = (n) => ({ id: str(n.id, 40) || rid('a'), kind: str(n.kind, 12), icon: str(n.icon, 8), title: str(n.title, 80), text: str(n.text, 200), who: str(n.who, 80), go: cleanGo(n.go), at: Number.isFinite(n.at) ? n.at : null, ts: Number(n.ts) || 0 });
@@ -742,7 +869,7 @@ export function buildFeedMessages({ view, phone, cards, recentStory, clock, pers
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
     phone.memory.notes.length ? `[폰 기억]\n${phone.memory.notes.slice(-20).map((n) => `- ${n}`).join('\n')}` : '',
     `[지금 피드(최신순)]\n${feed.slice(0, 12).map((p) => snsPostLine(view, phone, p, { comments: 2 })).join('\n') || '(아직 없음)'}`,
   ].filter(Boolean).join('\n\n');
@@ -767,7 +894,7 @@ export function buildReactMessages({ view, phone, cards, recentStory, clock, per
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
     `[글] ${snsPostLine(view, phone, post, { comments: 0 })}`,
     post.comments.length ? `[댓글 지금까지]\n${post.comments.slice(-12).map((c) => `${snsName(view, phone, c.from)}: ${c.text}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
@@ -889,7 +1016,7 @@ export function buildBoardMessages({ view, phone, board, cards, recentStory, clo
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
     `[지금 게시판(최신순)]\n${posts.slice(0, 12).map((q) => commPostLine(board, view, phone, q)).join('\n') || '(아직 없음)'}`,
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n새 글만 형식대로 써라.` }];
@@ -912,7 +1039,7 @@ export function buildCommReactMessages({ view, phone, board, cards, recentStory,
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
     `[글] ${commPostLine(board, view, phone, post, { comments: 0 })}`,
     post.comments.length ? `[댓글 지금까지]\n${post.comments.slice(-15).map((k) => `${k.shown || commShown(board, view, phone, k.from, '')}${board.anon && k.from !== 'crowd' ? `[실제: ${k.from === 'me' ? me : snsName(view, phone, k.from)}]` : ''}: ${k.text}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
@@ -1026,7 +1153,7 @@ export function buildSearchMessages({ view, phone, cards, recentStory, clock, pe
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
     cards.length ? `[검색어와 관련 있는 인물 — 공개될 만한 것만 쓴다]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
     webPublic(view, phone, sns),
-    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n검색어: ${q}\n형식대로만 써라.` }];
 }
@@ -1050,7 +1177,7 @@ export function buildPageMessages({ view, phone, cards, recentStory, clock, pers
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
     cards.length ? `[페이지와 관련 있는 인물 — 공개될 만한 것만 쓴다]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
     webPublic(view, phone, sns),
-    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로 페이지를 써라.` }];
 }
@@ -1067,7 +1194,7 @@ export function buildNewsMessages({ view, phone, recentStory, clock, personaName
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
     webPublic(view, phone, []),
-    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
     news.length ? `[이미 있는 헤드라인 — 되풀이하지 않는다]\n${news.slice(0, 15).map((n) => `${n.src}: ${n.title}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
@@ -1098,13 +1225,14 @@ export function buildProactiveMessages({ view, phone, cards, recentStory, clock,
     '- 활동량이 "자주"인 사람일수록 먼저 연락하기 쉽다. "드물게"는 웬만하면 안 한다.',
     '- 지금 본편 장면에 폰 주인과 같이 있는 사람은 폰으로 연락하지 않는다. 자는 시간·바쁜 일정이면 안 한다.',
     '- 메신저에 찍히는 글만. 지문·내레이션 금지. 말투·관계는 카드대로. 폰 주인의 말은 쓰지 않는다.',
+    '- 메신저답게 짧게: 한 줄은 한두 문장(60자 안팎).',
   ].join('\n');
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}${clock.place ? ` · 폰 주인 위치: ${clock.place}` : ''}`,
     `[연락할 수 있는 사람]\n${last.join('\n') || '(없음)'}`,
     servers.length ? `[서버] ${servers.join(' / ')}` : '',
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 최근 장면 — 누가 같이 있는지 보고 판단]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면. 누가 같이 있는지 보고 판단]\n${recentStory}` : '',
     phone.memory.notes.length ? `[폰 기억]\n${phone.memory.notes.slice(-20).map((n) => `- ${n}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
@@ -1171,7 +1299,8 @@ export function buildReplyMessages({ view, phone, key, cards, personaText, recen
     '[+분] 이름: 메시지',
     '- [+분]은 직전 메시지로부터 흐른 분(0~180). 바로 답하면 [+0] 또는 [+1].',
     '- 실제 메신저에 찍히는 글만 쓴다. 지문·행동 묘사·내레이션·따옴표 금지. 이모지, ㅋㅋ, 줄임말, 오타 느낌은 인물에 맞게.',
-    '- 한 사람이 짧게 여러 번 나눠 보내도 된다(합쳐서 최대 8줄). 단체 채널이면 대화에 낄 만한 사람만 답한다.',
+    '- 메신저답게 짧게: 한 메시지는 보통 한 문장, 길어도 두 문장(60자 안팎). 설명·묘사·속마음을 길게 늘어놓지 않는다. 할 말이 많으면 짧게 끊어 2~4개로 나눈다(합쳐서 최대 6줄).',
+    '- 단체 채널이면 대화에 낄 만한 사람만 답한다.',
     '- 바빠서·자서·상황상 답하지 않는 게 자연스러우면 "(답 없음)" 한 줄만 쓴다.',
     '- 인물의 말투·성격·관계를 카드대로 지킨다. 본편에서 이 인물이 모르는 일은 모른다.',
     '- 메시지 속 @이름은 그 사람을 부른 것이다. 불린 사람은 되도록 답한다. 인물도 @이름으로 다른 사람을 부를 수 있다.',
@@ -1182,7 +1311,7 @@ export function buildReplyMessages({ view, phone, key, cards, personaText, recen
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}${clock.place ? ` · 폰 주인 위치: ${clock.place}` : ''}`,
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
     `[폰 주인] ${phone.me.nick}${phone.me.statusMsg ? ` — 상태 메시지 "${phone.me.statusMsg}"` : ''}${phone.me.bio ? `\n소개: ${phone.me.bio}` : ''}${personaText ? `\n${personaText}` : ''}`,
-    recentStory ? `[본편 최근 장면 — 참고용, 이 대화방의 인물이 그 장면에 없었으면 모른다]\n${recentStory}` : '',
+    recentStory ? `[본편 — 세계·줄거리·최근 장면. 참고용, 이 대화방의 인물이 그 일에 없었으면 모른다]\n${recentStory}` : '',
     phone.memory.notes.length ? `[폰 기억 — 지난 폰 대화 정리]\n${phone.memory.notes.map((n) => `- ${n}`).join('\n')}` : '',
     pins.length ? `[이 대화방에 고정된 메시지]\n${pins.slice(-5).map((m) => `- ${nameOf(view, phone, m.from)}: ${cut(m.text, 200)}`).join('\n')}` : '',
     `[이 대화방 「${title}」 최근 기록]\n${threadLines(view, phone, view.threads[key] || [], { limit: 40 }) || '(아직 없음)'}`,
@@ -1234,26 +1363,18 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
       lines.push(`[${threadTitle(view, k)} — 아는 사람: ${who.join(', ')}]`, threadLines(view, phone, list, { limit: recentLimit }).replace(/^(\d\d:\d\d )?나:/gm, `$1${me}:`));
     }
   }
-  const snsShown = sns.filter((p) => p.src === 'phone' || p.comments.length || p.liked).slice(0, 6);
-  if (snsShown.length) {
-    lines.push('', 'SNS(최근, 공개 피드 — 팔로우하는 사람은 봤을 수 있다):', ...snsShown.map((p) => snsPostLine(view, phone, p).replace(/^((?:\d\d:\d\d )?)나:/, `$1${me}:`)));
-  }
-  // 커뮤니티: 내가 쓴/댓글 단 글, 아는 사람이 쓴 글 최근 4개(익명이면 실제 작성자는 본인만 안다)
+  // SNS·커뮤니티·웹·뉴스: 원문 대신 줄거리로 정리한 "폰 흐름" + 아직 정리 전인 것 짧게
   if (phone.comm.boards.length) lines.push('', `커뮤니티 게시판: ${phone.comm.boards.map((b) => `${b.name}(${b.anon ? '익명' : '닉네임'}${b.adult ? '·19+' : ''})`).join(', ')}`);
-  const commShownList = comm.filter((q) => q.from === 'me' || q.comments.some((k) => k.from === 'me') || (q.from !== 'crowd' && !q.from.startsWith('x:'))).slice(0, 4);
-  if (commShownList.length) {
-    lines.push('', '커뮤니티(최근 — 익명 글의 [실제: …]는 쓴 본인만 안다):', ...commShownList.map((q) => { const b = phone.comm.boards.find((x) => x.id === q.board); return `[${b?.name || '?'}] ${commPostLine(b, view, phone, q)}`; }));
-  }
-  // 웹: 검색·열어본 기록은 폰 주인만 안다. 뉴스는 공개
-  const wh = webHistory(phone).slice(0, 6);
-  if (wh.length) lines.push('', `웹 기록(최근 — ${me}만 안다. 다른 사람은 폰을 보지 않는 한 모른다):`, ...wh.map((h) => `- ${h.at != null ? `${fmtHM(h.at)} ` : ''}${h.kind === 'search' ? `검색 "${h.q}"` : `열어봄 「${h.title}」${h.site ? `(${h.site})` : ''}${h.desc ? `: ${cut(h.desc, 100)}` : ''}`}`));
-  if (news.length) lines.push('', '뉴스(최근, 공개 — 누구나 봤을 수 있다):', ...news.slice(0, 4).map((n) => `- ${n.src}: ${n.title}${n.desc ? ` — ${cut(n.desc, 100)}` : ''}`));
+  if (phone.flow.lines.length) lines.push('', `폰 흐름(SNS·커뮤니티·웹·뉴스에서 있었던 일 — SNS·뉴스는 공개, "(나만 앎)"은 ${me}만, 익명 글의 실제 작성자는 본인만 안다):`, ...phone.flow.lines.slice(-10).map((l) => `- ${l}`));
+  const brief = flowBrief(view, phone, flowPending(phone, sns, comm, news));
+  if (brief.length) lines.push('', '폰 새 소식(아직 정리 전):', ...brief);
   lines.push(
     '',
     '규칙:',
     '- 장면은 위 "지금" 시각·장소에서 이어진다. 폰에서 흐른 시간을 건너뛰지 말고 반영한다.',
     '- 각 폰 대화는 거기 있던 사람만 안다. 없던 인물은 내용을 모른다.',
     '- 폰에서 한 약속은 약속일 뿐, 이미 이행된 것이 아니다.',
+    '- 블록에 쓰는 폰 메시지(DM·문자·채널)는 실제 메신저처럼 짧게(한두 문장).',
     '',
     ...(fold.storyGroup ? [
       '기록 — 시간·장소는 스토리그룹 상태 블록(<state_update>)의 시간·장소 줄을 커넥트폰도 함께 읽는다(시계는 하나). 그 줄의 시간은 위 "지금"(폰에서 흐른 시간 포함)에서 이어서, "2026년 3월 14일(토) 23:40"처럼 시:분까지 적는다.',

@@ -16,6 +16,7 @@ const chats = { chat1: { id: 'chat1', character_id: 'cb', name: '콜백과의 �
 const messages = { chat1: [{ id: 'u1', role: 'user', content: '접속' }, { id: 'a1', role: 'assistant', content: '어, 왔네.\n<connect>\n시간: 2026-03-14 23:40\n장소: 내 방\nDM 콜백: 늦었다\n상태 콜백: 방해금지 마감 중\n</connect>' }] };
 let toFront = null;
 let backMsg = null;
+const asked = [];
 const replies = ['[+1] 콜백: 늦었네\n[+0] 콜백: 판 다 식었다', '[+0] 콜백: 어서 와 망고'];
 const api = {
   log: { info() {}, warn() {}, error() {} },
@@ -48,7 +49,7 @@ const tabRoot = document.createElement('div');
 document.body.append(tabRoot);
 const ctx = {
   onBackendMessage: (h) => { toFront = h; return () => {}; },
-  sendToBackend: (p) => backMsg(p, 'user1', 'fs1'),
+  sendToBackend: (p) => { asked.push(p.type); return backMsg(p, 'user1', 'fs1'); },
   getActiveChat: () => ({ chatId: 'chat1', characterId: 'cb' }),
   events: { on: () => () => {} },
   ui: {
@@ -266,5 +267,18 @@ click('.cp-app', '설정'); await wait(20);
 ok(/본편 화면에 폰 기록/.test(text()) && [...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '웹·뉴스'), '설정: 본편 기록 켜짐·종류');
 click('.cp-chip', '웹·뉴스'); await wait(60);
 ok(![...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '웹·뉴스'), '설정: 기록 종류 끄기');
+// 설정: 본편 기억·폰 흐름
+ok(/본편 기억\(폰 안 생성에 쓰는 세계·줄거리\)/.test(text()) && [...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '10메시지') && /폰 흐름\(본편에 들어가는 줄거리\)/.test(text()), '설정: 본편 기억 주기·폰 흐름');
+click('.cp-chip', '20메시지'); await wait(60);
+ok([...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '20메시지'), '설정: 본편 기억 주기 바꾸기');
+// 서랍: 본편 기억·폰 흐름 칸
+ok(/본편 기억 — 폰 안 생성/.test(tabRoot.textContent) && /폰 흐름 \(0줄\)/.test(tabRoot.textContent) && tabRoot.querySelectorAll('textarea').length === 4, '서랍: 본편 기억·폰 흐름 고치기 칸');
+// 폰을 끄면(본편으로) 정리 전 소식을 한 번 정리
+asked.length = 0;
+actionClick(); await wait(60);
+ok(asked.includes('recap'), '폰 끄기: 폰 흐름 정리 요청');
+asked.length = 0;
+actionClick(); await wait(60);
+ok(!asked.includes('recap'), '폰 켜기: 정리 요청 없음');
 teardown?.();
 console.log(`화면 점검 ${n}개 통과`);

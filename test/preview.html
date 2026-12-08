@@ -20,8 +20,11 @@ const api = {
   characters: { get: async (id) => ({ cb: { id: 'cb', name: '콜백', description: 'GM' } })[id] || null },
   personas: { get: async () => ({ id: 'p1', name: '하루' }), getActive: async () => ({ id: 'p1', name: '하루' }) },
   connections: { list: async () => [] },
+  world_books: { getActivated: async () => [{ id: 'w1', comment: '세계관' }], entries: { get: async () => ({ content: '2026년 서울. 인디 게임 붐. 디스코드 같은 메신저로 TRPG를 한다.' }) } },
   generate: { quiet: async (req) => { const sys = req.messages[0].content; await new Promise((r) => setTimeout(r, 600));
     if (/SNS 피드를 채운다/.test(sys)) return { content: '[글 -40] 콜백: 마감 3개 끝냈다 오늘은 판 안 연다\n#살려줘 #개발자\n[사진] 모니터 세 대에 켜진 코드 화면과 식은 커피\n[좋아요] 23\n[댓글] 망고: 거짓말 ㅋㅋ 이따 열 거잖아\n[글 -12] 동네빵집: 오늘 마지막 소금빵 4개 남았어요 🥐\n[사진] 진열대 위 소금빵\n[좋아요] 41' };
+    if (/긴 롤플레이 이야기를/.test(sys)) return { content: '[세계]\n- 2026년 서울, 인디 게임 개발자와 TRPG 길드 「새벽 세 시」\n[줄거리]\n- 하루가 콜백의 TRPG 세션에 늦게 접속했다\n- 콜백은 투덜대면서도 자리를 맡아 두었다' };
+    if (/이야기의 흐름으로 정리한다/.test(sys)) return { content: '- [SNS] 하루가 야식 사진을 올렸고 콜백이 "또 컵라면이냐"고 놀렸다\n- [뉴스] 폭설 예보가 떴고 사람들은 출근길을 걱정했다\n- [웹] 하루가 콜백의 개발자 페이지를 찾아봤다 (나만 앎)' };
     if (/뉴스 헤드라인을 채운다/.test(sys)) return { content: '[뉴스 -90] 한빛일보: 수도권 밤사이 폭설… 출근길 주의 | 새벽까지 최대 10cm\n[뉴스 -40] 게임온: 인디 게임쇼 「밤샘」 이번 주말 개막 | 1인 개발작 40여 종 전시\n[뉴스 -15] 테크라인: 클라우드 장애로 메신저 30분 먹통 | 현재는 복구\n[뉴스 -5] 스포츠데일리: 연장 끝 역전승' };
     if (/검색 엔진이다/.test(sys)) return { content: '[결과] 콜백 (개발자) - 인디위키 | indiewiki.kr | 1인 게임 개발자. 대표작 「새벽 세 시」. TRPG 길드 운영.\n[결과] 「새벽 세 시」 플레이 후기 | blog.naver.com/dice_lover | 엔딩 보고 울었다… 스포 없음\n[결과] 콜백 개발자 인터뷰 "마감은 친구" | 게임온 | 인디 게임쇼 출전작 인터뷰\n[결과] 새벽 세 시 길드 - 모집 공지 | 커뮤니티 TRPG 게시판 | 토요일 밤 세션, 초보 환영' };
     if (/웹 브라우저다/.test(sys)) return { content: '[페이지] 콜백 (개발자) | indiewiki.kr\n## 개요\n콜백은 1인 게임 개발자다. 본명은 공개되지 않았다.\n## 대표작\n- 「새벽 세 시」 (2025) — 밤샘 개발자의 하루를 다룬 퍼즐 게임\n- 「주사위 길드」 (개발 중)\n[사진: 모니터 세 대가 놓인 작업실]\n## 여담\n마감 직전마다 SNS에 "오늘은 판 안 연다"고 쓰고 판을 연다.' };

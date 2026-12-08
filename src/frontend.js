@@ -539,7 +539,11 @@ export function setup(ctx) {
   const toggle = (force) => {
     if (!win) return;
     const open = force ?? !win.visible();
-    if (open) { win.show(); refresh(); } else win.hide();
+    if (open) { win.show(); refresh(); return; }
+    const was = win.visible();
+    win.hide();
+    // 본편으로 돌아갈 때: 쌓인 SNS·커뮤니티·웹·뉴스를 줄거리로 한 번 정리(기다리지 않음)
+    if (was && S.chatId && S.d?.connected && S.d.flow?.pending) ask('recap', { chatId: S.chatId }).catch(() => {});
   };
   const onKey = (e) => { if (e.key === 'Escape' && win?.visible() && narrow()) toggle(false); };
   document.addEventListener('keydown', onKey);
@@ -1159,6 +1163,13 @@ export function setup(ctx) {
       ]) : null,
       el('div', { class: 'cp-mut', text: '본편 응답이 끝나거나 시간을 굴렸을 때, 그만큼 시간이 흘렀으면 누가 먼저 연락할지 모델이 정해요(모델 1회). 활동량 "안 함"인 사람은 연락하지 않고, 본편 장면에 같이 있는 사람도 연락하지 않아요.' }),
       el('button', { class: 'cp-btn cp-sec', type: 'button', text: '지금 누가 연락할지 보기', onclick: () => act(async () => { await ask('nudge', { chatId: S.chatId }); }) }),
+      el('b', { text: '본편 기억(폰 안 생성에 쓰는 세계·줄거리)', style: 'margin-top:10px' }),
+      cfgChips([[0, '끄기'], [6, '6메시지'], [10, '10메시지'], [20, '20메시지']], S.d.cfg.storyEvery, 'storyEvery'),
+      el('div', { class: 'cp-mut', text: `본편 메시지가 이만큼 쌓이면 켜진 로어북과 줄거리를 짧게 다시 정리해요(모델 1회). SNS·답장·선톡 생성이 이걸 참고해요. ${S.d.story?.at ? `줄거리 ${S.d.story.plot.length}줄 · 세계 ${S.d.story.world.length}줄 · 그 뒤 본편 ${S.d.story.behind}개` : '아직 정리 전'}` }),
+      el('button', { class: 'cp-btn cp-sec', type: 'button', text: '본편 기억 지금 정리', onclick: () => act(async () => { await ask('storyRefresh', { chatId: S.chatId }); }) }),
+      el('b', { text: '폰 흐름(본편에 들어가는 줄거리)', style: 'margin-top:10px' }),
+      el('div', { class: 'cp-mut', text: `DM·문자는 원문 그대로 본편에 들어가고, SNS·커뮤니티·웹·뉴스는 "누가 무슨 말을 했고 어떻게 반응했다"로 줄여서 들어가요. 폰을 닫고 본편으로 갈 때 한 번, 정리 안 된 소식이 10개를 넘으면 저절로 정리해요(모델 1회). 지금 정리 전 ${S.d.flow?.pending || 0}개.` }),
+      el('button', { class: 'cp-btn cp-sec', type: 'button', text: '폰 흐름 지금 정리', onclick: () => act(async () => { await ask('recap', { chatId: S.chatId }); }) }),
       el('b', { text: '본편 화면에 폰 기록', style: 'margin-top:10px' }),
       cfgChips([[false, '끄기'], [true, '켜기']], S.d.cfg.chatLog, 'chatLog'),
       S.d.cfg.chatLog ? el('div', { class: 'cp-chips' }, [['msg', '메시지'], ['sns', 'SNS'], ['comm', '커뮤니티'], ['web', '웹·뉴스'], ['clock', '시간']].map(([k, name]) => {
@@ -1562,6 +1573,24 @@ export function setup(ctx) {
         box.append(memo, el('div', { class: 'cp-row' }, [
           el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveMemory', { chatId: S.chatId, notes: memo.value }); D.memoText = null; }) }),
           el('button', { class: 'cp-dbtn', type: 'button', text: D.busy ? '정리 중…' : '지금 정리하기', disabled: D.busy || !d.memory.pending, title: '정리 안 된 폰 대화를 기억 줄로 정리(모델 1회 호출)', onclick: () => dact(async () => { S.d = await ask('organize', { chatId: S.chatId }, 120000); D.memoText = null; }) }),
+        ]));
+        // 본편 기억·폰 흐름 고치기
+        const st = d.story || { world: [], plot: [] };
+        const fl = d.flow || { lines: [], pending: 0 };
+        const lines = (a) => a.map((n) => `- ${n}`).join('\n');
+        const jobOn = (k) => (d.snsBusy || []).includes(k);
+        box.append(el('h4', { text: `본편 기억 — 폰 안 생성(SNS·답장·선톡)이 참고 ${st.at ? `· 그 뒤 본편 ${st.behind}개` : '· 아직 정리 전'}` }));
+        const wTa = el('textarea', { rows: 5, placeholder: '세계(한 줄에 하나)', value: D.worldText ?? lines(st.world), oninput: (e) => { D.worldText = e.target.value; } });
+        const pTa = el('textarea', { rows: 7, placeholder: '줄거리(한 줄에 하나)', value: D.plotText ?? lines(st.plot), oninput: (e) => { D.plotText = e.target.value; } });
+        box.append(el('label', {}, ['세계', wTa]), el('label', {}, ['줄거리', pTa]), el('div', { class: 'cp-row' }, [
+          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveDigest', { chatId: S.chatId, world: wTa.value, plot: pTa.value }); D.worldText = D.plotText = null; }) }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('story') ? '정리 중…' : '지금 정리', disabled: D.busy || jobOn('story'), title: '켜진 로어북과 본편을 다시 정리(모델 1회, 끝나면 여기 반영)', onclick: () => dact(async () => { D.worldText = D.plotText = null; await ask('storyRefresh', { chatId: S.chatId }); }) }),
+        ]));
+        box.append(el('h4', { text: `폰 흐름 (${fl.lines.length}줄) — 본편에 들어가는 SNS·커뮤니티·웹·뉴스 줄거리 · 정리 전 ${fl.pending}개` }));
+        const fTa = el('textarea', { rows: 6, value: D.flowText ?? lines(fl.lines), oninput: (e) => { D.flowText = e.target.value; } });
+        box.append(fTa, el('div', { class: 'cp-row' }, [
+          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveDigest', { chatId: S.chatId, flow: fTa.value }); D.flowText = null; }) }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('flow') ? '정리 중…' : '지금 정리', disabled: D.busy || !fl.pending || jobOn('flow'), onclick: () => dact(async () => { D.flowText = null; await ask('recap', { chatId: S.chatId }); }) }),
         ]));
         box.append(el('h4', { text: '본편에 넣는 글' }), el('div', { class: 'cp-row' }, [el('button', { class: 'cp-dbtn', type: 'button', text: '지금 보기', onclick: () => dact(async () => { D.preview = (await ask('preview', { chatId: S.chatId })).text; }) })]));
         if (D.preview) box.append(el('pre', { text: D.preview }));

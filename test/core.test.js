@@ -203,8 +203,7 @@ test('SNS: 본편 블록·피드 줄·반응 줄', async () => {
   assert.deepEqual(feed.map((p) => [p.from, p.src]), [['me', 'phone'], ['c:cb', 'story']]);
   assert.deepEqual(cleanTheme({ style: 'cartoon', palette: 'peach', frame: 'nope' }).frame, 'silver');
   const inj = buildInjection({ view, phone, fold: f, clock: clockNow(f, phone), personaName: '하루', sns: feed });
-  assert.match(inj, /SNS\(최근/);
-  assert.match(inj, /하루: 야식/);
+  assert.match(inj, /폰 새 소식\(아직 정리 전\):\n- \[SNS\] 하루: 야식/);
   assert.match(inj, /SNS 이름: 글 \[사진: 설명\]/);
 });
 
@@ -227,9 +226,8 @@ test('웹: 줄 읽기·본편 뉴스·주입', async () => {
   assert.deepEqual(news.map((n) => n.title), ['게임사 화재', '폭설']);
   const view = buildView(phone, fold, '하루');
   const inj = buildInjection({ view, phone, fold, clock: clockNow(fold, phone), personaName: '하루', news });
-  assert.match(inj, /웹 기록\(최근 — 하루만 안다/);
-  assert.match(inj, /23:12 열어봄 「마감 버티는 법」\(blog\.kr\): 커피\n- 23:10 검색 "콜백 마감"/);
-  assert.match(inj, /뉴스\(최근, 공개[^\n]*\n- 한빛일보: 게임사 화재 — 인명 피해 없음/);
+  assert.match(inj, /- \[웹·나만 앎\] 검색 "콜백 마감"\n- \[웹·나만 앎\] 열어봄 「마감 버티는 법」\n- \[뉴스\] 연합: 폭설/);
+  assert.doesNotMatch(inj, /게임사 화재/);  // 본편에서 나온 뉴스는 이미 본편에 있다
   assert.match(inj, /뉴스 언론사: 제목 \| 요약/);
 });
 
@@ -276,4 +274,40 @@ test('메신저: 답글·반응·고정이 보기·기록·답장 요청에 들�
   assert.match(req[1].content, /고정된 메시지\]\n- 하루: 나 왔어/);
   const r = parseReply('반응 콜백: 😂\n[+1] 콜백: ㅋㅋ 알았어\n반응 아무개: 👍\n반응 콜백: abc', v, ['c:cb']);
   assert.deepEqual(r.map((x) => [x.from, x.react || '', x.text]), [['c:cb', '😂', ''], ['c:cb', '', 'ㅋㅋ 알았어']]);
+});
+
+test('폰 흐름·본편 기억: 정리 전 소식·대상·읽기·배경', async () => {
+  const { flowPending, flowBrief, storyTargets, parseStory, storyContext, buildReplyMessages } = await import('../src/core.js');
+  const phone = cleanPhone({ me: { name: '하루', nick: '하루' }, people: { 'c:cb': { id: 'c:cb', name: '콜백' } } }, 'c1');
+  const sns = [
+    { id: 'p1', from: 'me', text: '야식', photo: '컵라면', src: 'phone', comments: [{ from: 'c:cb', text: '또?' }] },
+    { id: 's1', from: 'c:cb', text: '본편 글', src: 'story', comments: [] },
+  ];
+  let pend = flowPending(phone, sns, [], []);
+  assert.deepEqual(pend.sns.map((x) => x.p.id), ['p1']); // 본편에서 나온 글은 댓글이 없으면 뺀다
+  assert.equal(pend.count, 2); // 글 1 + 댓글 1
+  const view = buildView(phone, foldChat([]), '하루');
+  assert.deepEqual(flowBrief(view, phone, pend), ['- [SNS] 하루: 야식 [사진: 컵라면] (새 댓글 1)']);
+  // 정리한 뒤에는 새 댓글이 붙을 때만 다시
+  phone.flow.cov = pend.cov;
+  assert.equal(flowPending(phone, sns, [], []).count, 0);
+  sns[0].comments.push({ from: 'c:cb', text: 'ㅋㅋ' });
+  assert.match(flowBrief(view, phone, flowPending(phone, sns, [], []))[0], /\(새 댓글 1\)$/);
+  // 본편 기억 대상: 기억한 곳 다음부터, 최근 keep개 빼고
+  const msgs = Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', content: `장면 ${i}` }));
+  assert.deepEqual(storyTargets(msgs, phone.story, 4).map((m) => m.id), ['m0', 'm1', 'm2', 'm3', 'm4', 'm5']);
+  assert.deepEqual(storyTargets(msgs, { ...phone.story, upto: 'm3' }, 4).map((m) => m.id), ['m4', 'm5']);
+  assert.deepEqual(storyTargets(msgs, { ...phone.story, upto: '지워짐', uptoIdx: 4 }, 4).map((m) => m.id), ['m5']);
+  assert.deepEqual(parseStory('```\n## 세계\n- 서울\n1. 길드 「새벽 세 시」\n[줄거리]:\n- 하루가 지각했다\n- ㅇ\n```'), { world: ['서울', '길드 「새벽 세 시」'], plot: ['하루가 지각했다'] });
+  // 배경: 세계 + 줄거리 + 폰 흐름(나만 아는 웹 제외) + 최근 장면
+  phone.story.world = ['서울'];
+  phone.story.plot = ['하루가 지각했다'];
+  phone.flow.lines = ['23:40 · [SNS] 콜백이 하루 야식 글에 "또?"', '23:41 · [웹] 하루가 콜백을 검색 (나만 앎)'];
+  const ctx = storyContext(phone, '하루: 안녕');
+  assert.equal(ctx, '(세계)\n- 서울\n\n(지금까지 줄거리)\n- 하루가 지각했다\n\n(폰 안 최근 흐름 — SNS·커뮤니티·뉴스)\n- 23:40 · [SNS] 콜백이 하루 야식 글에 "또?"\n\n(최근 장면 원문)\n하루: 안녕');
+  assert.equal(storyContext(cleanPhone({}, 'c2'), ''), '');
+  // 답장 지침: 메신저처럼 짧게
+  const sys = buildReplyMessages({ view, phone, key: 'dm:c:cb', personaName: '하루', cards: {}, recentStory: ctx, clock: { known: false } }).map((m) => m.content).join('\n');
+  assert.match(sys, /한 메시지는 보통 한 문장/);
+  assert.match(sys, /\[본편 — 세계·줄거리·최근 장면[^\n]*\n\(세계\)\n- 서울/);
 });
