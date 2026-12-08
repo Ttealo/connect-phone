@@ -54,7 +54,7 @@ const APPS = [
   { id: 'sns', name: 'SNS', bg: ['#ff9f7a', '#f2456b'] },
   { id: 'board', name: '커뮤니티', bg: ['#c7a6ff', '#8b5cf6'] },
   { id: 'set', name: '설정', bg: ['#d7dbe3', '#8b93a3'] },
-  { id: 'web', name: '웹', bg: ['#8cc6ff', '#2f7cf6'], soon: true },
+  { id: 'web', name: '웹', bg: ['#8cc6ff', '#2f7cf6'] },
 ];
 // 색 테마: 바탕(w1→w2), 강조(acc), 네모 위젯(sq1→sq2), 알약 위젯(pl1→pl2, 글자 plt)
 const THEMES = {
@@ -230,6 +230,23 @@ const CSS = `
 .cp-q .cp-qt em{font-style:normal;color:var(--acc);font-weight:700;margin-left:4px;font-size:12px}
 .cp-qm{font-size:11px;color:#8a8fa3;display:flex;gap:7px;flex-wrap:wrap}
 .cp-real{color:#d6284d;font-size:10px;font-weight:700}
+.cp-root .cp-wbar{display:flex;gap:6px;align-items:center;background:#fff;border-radius:24px;padding:4px 4px 4px 14px;box-shadow:0 2px 12px #1b1f3a18;border:1.5px solid var(--acc)}
+.cp-root .cp-wbar input{flex:1;min-width:0;border:none!important;background:none!important;box-shadow:none!important;padding:6px 0!important;font-size:14px;color:#1d2140;outline:none}
+.cp-root .cp-wgo{background:var(--acc)!important;color:#fff!important;border-radius:50%!important;width:34px;height:34px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.cp-wlogo{text-align:center;font-size:26px;font-weight:800;letter-spacing:-.5px;color:var(--acc);padding:8px 0 0}
+.cp-wsec{background:#fff;border-radius:14px;padding:8px 12px;box-shadow:0 2px 10px #1b1f3a12;display:flex;flex-direction:column}
+.cp-wh{font-size:13px;padding:4px 0}
+.cp-root .cp-wr{display:flex;flex-direction:column;gap:2px;text-align:left;padding:8px 0;border-bottom:1px solid #eef0f4;min-width:0}
+.cp-wsec>.cp-wr:last-child,.cp-wsec>.cp-row:last-child .cp-wr{border-bottom:none}
+.cp-wt{color:#1a4fd6;font-size:14px;font-weight:600;line-height:1.35;word-break:break-word}
+.cp-ws{color:#1a8a4a;font-size:11.5px}
+.cp-wd{color:#4b5068;font-size:12.5px;line-height:1.4;word-break:break-word}
+.cp-root .cp-wchip{background:#fff!important;color:#1d2140!important;box-shadow:0 1px 6px #1b1f3a14}
+.cp-wbody{display:flex;flex-direction:column;gap:7px;font-size:14px;line-height:1.55;word-break:break-word}
+.cp-wbody p{margin:0}.cp-wbody h4{margin:6px 0 0;font-size:15px}
+.cp-wli{padding-left:14px;position:relative}.cp-wli::before{content:'•';position:absolute;left:3px;color:var(--acc)}
+.cp-wph{background:#eef0f6;border-radius:10px;padding:10px;color:#4b5068;font-size:12.5px}
+.cp-root .cp-sh .cp-wstar.cp-on{color:#f5b301!important}
 .cp-qbody{background:#fff;border-radius:14px;padding:14px;box-shadow:0 2px 10px #1b1f3a12;display:flex;flex-direction:column;gap:10px}
 .cp-qbody h3{margin:0;font-size:17px;line-height:1.35;word-break:break-word}
 .cp-root .cp-upbtn{align-self:center;border:2px solid var(--acc)!important;color:var(--acc)!important;border-radius:20px!important;padding:6px 18px!important;font-weight:800}
@@ -327,7 +344,7 @@ export function setup(ctx) {
   // ── 상태 ──
   const S = {
     chatId: '', d: null, error: '', loading: false,
-    screen: lsGet('screen', 'home'), server: lsGet('server', 'dm'), thread: '', members: false, sns: { view: 'feed', id: '' }, cm: { view: 'list', board: '', id: '' },
+    screen: lsGet('screen', 'home'), server: lsGet('server', 'dm'), thread: '', members: false, sns: { view: 'feed', id: '' }, cm: { view: 'list', board: '', id: '' }, wb: { view: 'home', id: '' },
     edit: null, // 편집 중인 폼 {kind:'server'|'person', ...}
     drafts: {}, seen: lsGet('seen', {}),
   };
@@ -335,7 +352,7 @@ export function setup(ctx) {
   const hist = [];
   const go = (screen, extra = {}) => {
     if (screen === 'home') hist.length = 0;
-    else if (screen !== S.screen || extra.thread !== undefined || extra.sns !== undefined || extra.cm !== undefined) hist.push({ screen: S.screen, server: S.server, thread: S.thread, sns: S.sns, cm: S.cm });
+    else if (screen !== S.screen || extra.thread !== undefined || extra.sns !== undefined || extra.cm !== undefined || extra.wb !== undefined) hist.push({ screen: S.screen, server: S.server, thread: S.thread, sns: S.sns, cm: S.cm, wb: S.wb });
     if (hist.length > 30) hist.shift();
     Object.assign(S, { screen, members: false, edit: null, error: '' }, extra); save(); render();
   };
@@ -343,7 +360,7 @@ export function setup(ctx) {
     if (S.edit) { S.edit = null; render(); return; }
     const h = hist.pop();
     if (!h) { go('home'); return; }
-    Object.assign(S, { screen: h.screen, server: h.server, thread: h.thread, sns: h.sns || { view: 'feed', id: '' }, cm: h.cm || { view: 'list', board: '', id: '' }, members: false, edit: null, error: '' }); save(); render();
+    Object.assign(S, { screen: h.screen, server: h.server, thread: h.thread, sns: h.sns || { view: 'feed', id: '' }, cm: h.cm || { view: 'list', board: '', id: '' }, wb: h.wb || { view: 'home', id: '' }, members: false, edit: null, error: '' }); save(); render();
   };
 
   const activeChatId = () => { try { return ctx.getActiveChat?.()?.chatId || ''; } catch { return ''; } };
@@ -515,7 +532,7 @@ export function setup(ctx) {
       ]));
       return box;
     }
-    const f = { home, msg: messenger, chat: chatScreen, sms: smsScreen, me: meScreen, clock: clockScreen, people: peopleScreen, sns: snsScreen, set: setScreen, board: commScreen }[S.screen] || home;
+    const f = { home, msg: messenger, chat: chatScreen, sms: smsScreen, me: meScreen, clock: clockScreen, people: peopleScreen, sns: snsScreen, set: setScreen, board: commScreen, web: webScreen }[S.screen] || home;
     box.append(f());
     return box;
   }
@@ -529,7 +546,7 @@ export function setup(ctx) {
     const flat = S.d.theme?.style === 'flat';
     const phoneCount = Object.values(S.d.threads).reduce((n, t) => n + t.length, 0);
     const greet = !c.known ? '안녕하세요' : (() => { const h = Math.floor(((c.min % 1440) + 1440) % 1440 / 60); return h < 5 ? '늦은 밤이에요' : h < 11 ? '좋은 아침' : h < 17 ? '좋은 오후' : h < 21 ? '좋은 저녁' : '편안한 밤'; })();
-    const appBtn = (a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id, a.id === 'sns' ? { sns: { view: 'feed', id: '' } } : a.id === 'board' ? { cm: { view: 'list', board: '', id: '' } } : {}); } }, [
+    const appBtn = (a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id, a.id === 'sns' ? { sns: { view: 'feed', id: '' } } : a.id === 'board' ? { cm: { view: 'list', board: '', id: '' } } : a.id === 'web' ? { wb: { view: 'home', id: '' } } : {}); } }, [
       el('div', { class: 'cp-ic cp-gl', style: `background:${flat ? a.bg[1] : `linear-gradient(160deg,${a.bg[0]},${a.bg[1]})`}`, html: GLYPH[a.id] }),
       el('span', { text: a.name }),
       badge[a.id] ? el('span', { class: 'cp-badge', text: String(badge[a.id]) }) : null,
@@ -833,6 +850,144 @@ export function setup(ctx) {
         }),
         boards.length ? null : el('div', { class: 'cp-mut', text: '게시판이 없어요. 게임·TRPG·익명·성인 게시판을 만들어 보세요. 주연·조연·군중이 글을 쓰고 댓글을 달아요.' }),
         el('button', { class: 'cp-btn', type: 'button', text: '＋ 게시판 만들기', onclick: () => { S.bedit = null; cmGo('edit', ''); } }),
+      ]),
+    ]);
+  }
+
+  // ── 웹 ──
+  const wbGo = (view, id = '') => go('web', { wb: { view, id } });
+  const isAddr = (t) => /^(https?:\/\/)?[\w가-힣-]+(\.[\w가-힣-]+)+(\/\S*)?$/i.test(t.trim());
+  const wIcon = {
+    search: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>',
+    star: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>',
+    starO: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>',
+  };
+  // 본문 줄 → 화면(## 소제목, - 목록, [사진: …])
+  const webBody = (text) => el('div', { class: 'cp-wbody' }, String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    let m;
+    if ((m = l.match(/^#{1,4}\s*(.+)$/))) return el('h4', { text: m[1] });
+    if ((m = l.match(/^[[(（]\s*(?:사진|이미지|짤)\s*[:：]\s*(.+?)[\])）]$/))) return el('div', { class: 'cp-wph', text: `🖼 ${m[1]}` });
+    if ((m = l.match(/^[-*•]\s+(.+)$/))) return el('div', { class: 'cp-wli', text: m[1] });
+    return el('p', { text: l.replace(/\*\*(.+?)\*\*/g, '$1') });
+  }));
+  function webScreen() {
+    const v = S.wb || { view: 'home' };
+    const W = S.d.web || { searches: [], pages: [], news: [] };
+    const head = (title, extra = [], back = true) => el('div', { class: 'cp-sh' }, [back ? el('button', { class: 'cp-ib', type: 'button', title: '뒤로', html: I.back, onclick: goBack }) : null, el('b', { class: 'cp-grow', text: title, style: 'overflow:hidden;white-space:nowrap;text-overflow:ellipsis' }), ...extra]);
+    const bar = (value = '') => {
+      const inp = el('input', { value, placeholder: '검색어 또는 주소', enterkeyhint: 'search' });
+      const run = () => {
+        const t = inp.value.trim();
+        if (!t) return;
+        act(async () => {
+          if (isAddr(t)) { const r = await ask('webOpen', { chatId: S.chatId, addr: t }); S.wb = { view: 'page', id: r.pageId }; hist.push({ screen: 'web', server: S.server, thread: S.thread, sns: S.sns, cm: S.cm, wb: v }); return r; }
+          const r = await ask('webSearch', { chatId: S.chatId, q: t });
+          hist.push({ screen: 'web', server: S.server, thread: S.thread, sns: S.sns, cm: S.cm, wb: v });
+          S.wb = { view: 'search', id: r.searchId };
+          return r;
+        });
+      };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); run(); } });
+      return el('div', { class: 'cp-wbar' }, [inp, el('button', { class: 'cp-wgo', type: 'button', title: '검색', html: wIcon.search, onclick: run })]);
+    };
+    const open = (args) => act(async () => { const r = await ask('webOpen', { chatId: S.chatId, ...args }); hist.push({ screen: 'web', server: S.server, thread: S.thread, sns: S.sns, cm: S.cm, wb: S.wb }); S.wb = { view: 'page', id: r.pageId }; return r; });
+    const newsRow = (n) => el('button', { class: 'cp-wr', type: 'button', onclick: () => open({ newsId: n.id }) }, [
+      el('div', { class: 'cp-wt', text: n.title }),
+      el('div', { class: 'cp-ws', text: [n.src, ago(n.at), n.from === 'story' ? '본편' : ''].filter(Boolean).join(' · ') }),
+      n.desc ? el('div', { class: 'cp-wd', text: n.desc }) : null,
+    ]);
+    const pageRow = (p, extra = null) => el('div', { class: 'cp-row', style: 'align-items:flex-start' }, [
+      el('button', { class: 'cp-wr cp-grow', type: 'button', onclick: () => wbGo('page', p.id) }, [el('div', { class: 'cp-wt', text: p.title }), el('div', { class: 'cp-ws', text: [p.site, ago(p.at)].filter(Boolean).join(' · ') })]),
+      extra,
+    ]);
+    if (v.view === 'search') {
+      const sr = W.searches.find((x) => x.id === v.id);
+      if (!sr) return el('div', { class: 'cp-sns' }, [head('검색'), el('div', { class: 'cp-center cp-mut', text: '검색 기록이 없어요.' })]);
+      const busy = snsBusy(`w:${sr.id}`);
+      const q = sr.q.toLowerCase();
+      const local = [
+        ...(S.d.sns || []).filter((p) => p.text.toLowerCase().includes(q)).slice(0, 3).map((p) => el('button', { class: 'cp-wr', type: 'button', onclick: () => go('sns', { sns: { view: 'post', id: p.id } }) }, [el('div', { class: 'cp-wt', text: p.text.slice(0, 60) }), el('div', { class: 'cp-ws', text: `SNS · ${realName(p.from) || '?'}` })])),
+        ...(S.d.comm || []).filter((x) => `${x.title}\n${x.text}`.toLowerCase().includes(q)).slice(0, 3).map((x) => el('button', { class: 'cp-wr', type: 'button', onclick: () => go('board', { cm: { view: 'post', board: x.board, id: x.id } }) }, [el('div', { class: 'cp-wt', text: x.title }), el('div', { class: 'cp-ws', text: `커뮤니티 · ${(S.d.boards || []).find((b) => b.id === x.board)?.name || ''}` })])),
+      ];
+      return el('div', { class: 'cp-sns' }, [
+        head(`"${sr.q}"`),
+        el('div', { class: 'cp-feed' }, [
+          bar(sr.q),
+          busy ? el('div', { class: 'cp-sbusy', text: '검색 중…' }) : null,
+          sr.results.length ? el('div', { class: 'cp-wsec' }, sr.results.map((r, i) => el('button', { class: 'cp-wr', type: 'button', onclick: () => open({ searchId: sr.id, idx: i }) }, [
+            el('div', { class: 'cp-ws', text: r.site }), el('div', { class: 'cp-wt', text: r.title }), r.desc ? el('div', { class: 'cp-wd', text: r.desc }) : null,
+          ]))) : busy ? null : el('div', { class: 'cp-center cp-mut' }, [el('div', { text: '결과가 없어요.' }), el('button', { class: 'cp-btn', type: 'button', text: '다시 검색', onclick: () => act(async () => { await ask('webRetry', { chatId: S.chatId, searchId: sr.id }); return null; }).then(refreshSoon) })]),
+          local.length ? el('div', { class: 'cp-wsec' }, [el('b', { class: 'cp-wh', text: '폰 안에서' }), ...local]) : null,
+        ]),
+      ]);
+    }
+    if (v.view === 'page') {
+      const p = W.pages.find((x) => x.id === v.id);
+      if (!p) return el('div', { class: 'cp-sns' }, [head('웹'), el('div', { class: 'cp-center cp-mut', text: '페이지가 없어요(기록에서 지워짐).' })]);
+      const busy = snsBusy(`w:${p.id}`);
+      return el('div', { class: 'cp-sns' }, [
+        head(p.site || p.title, [el('button', { class: `cp-ib cp-wstar${p.mark ? ' cp-on' : ''}`, type: 'button', title: p.mark ? '즐겨찾기 빼기' : '즐겨찾기', html: p.mark ? wIcon.star : wIcon.starO, onclick: () => act(() => ask('webMark', { chatId: S.chatId, pageId: p.id })) })]),
+        el('div', { class: 'cp-feed' }, [
+          el('div', { class: 'cp-qbody cp-wpage' }, [
+            el('h3', { text: p.title }),
+            el('div', { class: 'cp-ws', text: [p.site, ago(p.at)].filter(Boolean).join(' · ') }),
+            p.body ? webBody(p.body) : busy ? el('div', { class: 'cp-sbusy', text: '페이지 여는 중…' }) : el('div', { class: 'cp-col' }, [el('div', { class: 'cp-mut', text: '페이지를 불러오지 못했어요.' }), el('button', { class: 'cp-btn', type: 'button', text: '다시 불러오기', onclick: () => act(async () => { await ask('webRetry', { chatId: S.chatId, pageId: p.id }); return null; }).then(refreshSoon) })]),
+          ]),
+        ]),
+      ]);
+    }
+    if (v.view === 'marks') {
+      const list = W.pages.filter((p) => p.mark);
+      return el('div', { class: 'cp-sns' }, [head('즐겨찾기'), el('div', { class: 'cp-feed' }, [list.length ? el('div', { class: 'cp-wsec' }, list.map((p) => pageRow(p))) : el('div', { class: 'cp-center cp-mut', text: '즐겨찾기가 없어요. 페이지에서 ☆를 누르세요.' })])]);
+    }
+    if (v.view === 'hist') {
+      const rows = [...W.searches.map((x) => ({ ...x, kind: 'search' })), ...W.pages.map((x) => ({ ...x, kind: 'page' }))].sort((a, b) => b.seq - a.seq);
+      const del = (args) => el('button', { class: 'cp-link', type: 'button', text: '삭제', onclick: () => act(() => ask('webDelete', { chatId: S.chatId, ...args })) });
+      return el('div', { class: 'cp-sns' }, [
+        head('방문 기록', rows.length ? [el('button', { class: 'cp-link', type: 'button', text: '전부 지우기', onclick: async () => { if (await confirmBox('검색·방문 기록을 모두 지울까요? (즐겨찾기는 남아요)')) act(() => ask('webDelete', { chatId: S.chatId, all: true })); } })] : []),
+        el('div', { class: 'cp-feed' }, [
+          el('div', { class: 'cp-mut', text: '기록은 본편에 "폰 주인만 아는 것"으로 최근 6개가 들어가요. 들키고 싶지 않으면 지우세요.' }),
+          rows.length ? el('div', { class: 'cp-wsec' }, rows.map((x) => x.kind === 'search'
+            ? el('div', { class: 'cp-row' }, [el('button', { class: 'cp-wr cp-grow', type: 'button', onclick: () => wbGo('search', x.id) }, [el('div', { class: 'cp-wt', text: `🔍 ${x.q}` }), el('div', { class: 'cp-ws', text: ago(x.at) })]), del({ searchId: x.id })])
+            : pageRow(x, del({ pageId: x.id })))) : el('div', { class: 'cp-center cp-mut', text: '기록이 없어요.' }),
+        ]),
+      ]);
+    }
+    if (v.view === 'cfg') {
+      const cfg = S.d.cfg;
+      const put = (patch) => act(() => ask('saveCfg', { chatId: S.chatId, cfg: patch }));
+      const chips = (opts, cur, key) => el('div', { class: 'cp-chips' }, opts.map(([val, name]) => el('button', { class: `cp-chip${cur === val ? ' cp-on' : ''}`, type: 'button', text: name, onclick: () => put({ [key]: val }) })));
+      const world = el('textarea', { rows: 3, value: cfg.webWorld || '', placeholder: cfg.snsWorld ? `비우면 SNS 세계: ${cfg.snsWorld}` : '예: 2026년 서울. / 마법이 있는 현대 도시, 포털 이름은 "루멘".' });
+      return el('div', { class: 'cp-sns' }, [
+        head('웹 설정'),
+        el('div', { class: 'cp-feed' }, [
+          el('label', { class: 'cp-f' }, ['이 인터넷의 세계', world]),
+          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => put({ webWorld: world.value }) }),
+          el('div', { class: 'cp-mut', text: '비우면 SNS 설정의 세계, 그것도 비면 본편과 같은 세계로 써요.' }),
+          el('b', { text: '뉴스 자동 갱신' }),
+          chips([[false, '끄기'], [true, '켜기']], cfg.newsAuto, 'newsAuto'),
+          chips([[3, '3시간'], [6, '6시간'], [12, '12시간'], [24, '하루']], cfg.newsEvery, 'newsEvery'),
+          el('div', { class: 'cp-mut', text: '뉴스를 한 번 불러온 뒤부터, 이야기 시간이 이만큼 흐르면 새 헤드라인이 올라와요(모델 1회).' }),
+        ]),
+      ]);
+    }
+    // 홈(포털)
+    const news = W.news || [];
+    const nb = snsBusy('news');
+    const loadNews = () => ask('newsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); });
+    const recent = W.searches.slice(0, 6);
+    return el('div', { class: 'cp-sns' }, [
+      head('웹', [el('button', { class: 'cp-ib', type: 'button', title: '즐겨찾기', html: wIcon.starO, onclick: () => wbGo('marks') }), el('button', { class: 'cp-ib', type: 'button', title: '방문 기록', text: '🕘', onclick: () => wbGo('hist') }), el('button', { class: 'cp-ib', type: 'button', title: '웹 설정', text: '⚙', onclick: () => wbGo('cfg') })], false),
+      el('div', { class: 'cp-feed' }, [
+        el('div', { class: 'cp-wlogo', text: 'Search' }),
+        bar(''),
+        recent.length ? el('div', { class: 'cp-chips' }, recent.map((x) => el('button', { class: 'cp-chip cp-wchip', type: 'button', text: x.q, onclick: () => wbGo('search', x.id) }))) : null,
+        el('div', { class: 'cp-wsec' }, [
+          el('div', { class: 'cp-row' }, [el('b', { class: 'cp-wh cp-grow', text: '뉴스' }), el('button', { class: 'cp-ib', type: 'button', title: '새 뉴스', html: I.redo, disabled: nb, onclick: loadNews })]),
+          nb ? el('div', { class: 'cp-sbusy', text: '뉴스 불러오는 중…' }) : null,
+          ...news.slice(0, 12).map(newsRow),
+          news.length || nb ? null : el('div', { class: 'cp-col' }, [el('div', { class: 'cp-mut', text: '이 세계의 뉴스예요. 한 번 불러오면 이야기 시간에 맞춰 새로 올라와요.' }), el('button', { class: 'cp-btn', type: 'button', text: '뉴스 불러오기', onclick: loadNews })]),
+        ]),
       ]),
     ]);
   }

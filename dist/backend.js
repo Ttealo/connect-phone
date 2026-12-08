@@ -154,6 +154,7 @@ const LINE_RES = {
   voice: /^보이스\s+(.+?)\s*\/\s*#?\s*(\S+)\s*[:：]\s*(.*)$/,
   comm: /^커뮤\s+(.+?)\s*\/\s*([^:：(（\n]{1,40}?)\s*(?:[(（]([^)）\n]{0,30})[)）])?\s*[:：]\s*(.+)$/,
   sns: new RegExp(`^(?:SNS|에스엔에스|피드)\\s+(${NAME})\\s*[:：]\\s*(.+)$`, 'i'),
+  news: /^뉴스\s+([^:：\n]{1,30}?)\s*[:：]\s*(.+)$/,
 };
 // 글 끝 "[사진: 설명]" 떼기
 export const splitPhoto = (t) => {
@@ -179,6 +180,9 @@ export function parseBlock(body) {
     else if ((m = line.match(LINE_RES.comm))) {
       const [title, ...rest] = m[4].split(/\s*\|\s*/);
       out.push({ k: 'comm', board: m[1].trim(), from: m[2].trim(), shown: (m[3] || '').trim(), title: title.trim(), text: rest.join('\n').trim() });
+    } else if ((m = line.match(LINE_RES.news))) {
+      const [title, ...rest] = m[2].split(/\s*\|\s*/);
+      out.push({ k: 'news', src: m[1].trim(), title: title.trim(), desc: rest.join(' ').trim() });
     } else if ((m = line.match(LINE_RES.sns))) out.push({ k: 'sns', from: m[1].trim(), ...splitPhoto(m[2]) });
     else if ((m = line.match(LINE_RES.ch))) out.push({ k: 'msg', kind: 'ch', server: m[1].trim(), channel: m[2].replace(/^#/, ''), from: m[3].trim(), text: m[4].trim() });
     else if ((m = line.match(LINE_RES.dm))) {
@@ -196,7 +200,7 @@ export function parseBlock(body) {
 // 채팅 메시지 목록(시간순, {id, role, content}) → 본편이 정한 상태
 // 블록은 assistant 응답에서만 읽는다. 스와이프·삭제·편집이 있어도 매번 처음부터 다시 접으면 맞는다.
 export function foldChat(messages) {
-  const st = { clockMin: null, approx: false, anchorIdx: -1, anchorId: '', clockRaw: '', clockSrc: '', place: '', placeIdx: -1, memo: '', story: [], sns: [], comm: [], statuses: {}, voice: {}, blocks: 0, storyGroup: false, ids: [], roles: [] };
+  const st = { clockMin: null, approx: false, anchorIdx: -1, anchorId: '', clockRaw: '', clockSrc: '', place: '', placeIdx: -1, memo: '', story: [], sns: [], comm: [], news: [], statuses: {}, voice: {}, blocks: 0, storyGroup: false, ids: [], roles: [] };
   const setTime = (v, i, id, src) => {
     const t = parseStoryTimeEx(v, st.clockMin);
     if (t) { st.clockMin = t.min; st.approx = t.approx; st.anchorIdx = i; st.anchorId = id; st.clockRaw = ''; st.clockSrc = src; } else st.clockRaw = v;
@@ -223,6 +227,7 @@ export function foldChat(messages) {
       else if (c.k === 'voice') st.voice[`${c.server}/${c.channel}`] = c.names;
       else if (c.k === 'msg') items.push(c);
       else if (c.k === 'sns') st.sns.push({ ...c, msgId: m.id, idx: i, line: cmds.indexOf(c), at: st.clockMin });
+      else if (c.k === 'news') st.news.push({ ...c, msgId: m.id, idx: i, line: cmds.indexOf(c), at: st.clockMin });
       else if (c.k === 'comm') st.comm.push({ ...c, msgId: m.id, idx: i, line: cmds.indexOf(c), at: st.clockMin });
     }
     items.forEach((c, line) => st.story.push({ ...c, msgId: m.id, idx: i, line, at: st.clockMin }));
@@ -273,6 +278,9 @@ export function cleanCfg(c = {}) {
     snsAuto: r.snsAuto !== false,               // 이야기 시간이 흐르면 피드 자동 갱신
     snsEvery: clampInt(r.snsEvery, 1, 24, 3),   // 이야기 시간 몇 시간마다
     commEvery: clampInt(r.commEvery, 1, 24, 3), // 커뮤니티 게시판 자동 갱신(이야기 시간 몇 시간마다, 게시판마다 auto)
+    webWorld: str(r.webWorld, 600),             // 웹(검색·뉴스)의 세계. 비면 SNS 세계, 그것도 비면 본편과 같은 세계
+    newsAuto: r.newsAuto !== false,             // 이야기 시간이 흐르면 뉴스 자동 갱신(처음 한 번 불러온 뒤부터)
+    newsEvery: clampInt(r.newsEvery, 1, 24, 6), // 뉴스: 이야기 시간 몇 시간마다
     dm: r.dm !== false,                         // 선톡(먼저 연락)
     dmFreq: clampInt(r.dmFreq, 1, 3, 2),        // 1 드물게 · 2 가끔 · 3 자주
     dmGap: clampInt(r.dmGap, 15, 720, 60),      // 이야기 시간 몇 분마다 한 번 살펴봄
@@ -389,7 +397,7 @@ export function cleanPhone(raw, chatId = '') {
     at: Number.isFinite(m.at) ? m.at : null, after: str(m.after, 80), afterIdx: Number.isFinite(m.afterIdx) ? m.afterIdx : -1,
     seq: Number.isFinite(m.seq) ? m.seq : 0, ts: Number.isFinite(m.ts) ? m.ts : 0,
   }));
-  const seq = Math.max(Number(r.seq) || 0, ...msgs.map((m) => m.seq), ...(Array.isArray(r.sns?.posts) ? r.sns.posts.map((x) => Number(x?.seq) || 0) : []), ...(Array.isArray(r.comm?.posts) ? r.comm.posts.map((x) => Number(x?.seq) || 0) : []), 0);
+  const seq = Math.max(Number(r.seq) || 0, ...msgs.map((m) => m.seq), ...(Array.isArray(r.sns?.posts) ? r.sns.posts.map((x) => Number(x?.seq) || 0) : []), ...(Array.isArray(r.comm?.posts) ? r.comm.posts.map((x) => Number(x?.seq) || 0) : []), ...['searches', 'pages', 'news'].flatMap((k) => (Array.isArray(r.web?.[k]) ? r.web[k].map((x) => Number(x?.seq) || 0) : [])), 0);
   return {
     v: 1,
     chatId: str(r.chatId || chatId, 80),
@@ -407,6 +415,7 @@ export function cleanPhone(raw, chatId = '') {
     theme: cleanTheme(r.theme),
     cfg: cleanCfg(r.cfg),
     comm: cleanComm(r.comm),
+    web: cleanWeb(r.web),
     auto: cleanAuto(r.auto),
     sns: cleanSns(r.sns),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
@@ -857,6 +866,158 @@ export function buildCommReactMessages({ view, phone, board, cards, recentStory,
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
 }
 
+// ── 웹(이야기 세계의 인터넷) ──
+// searches: 검색 기록과 결과, pages: 열어본 페이지(본문은 모델이 씀, 한 번 쓰면 저장), news: 뉴스 헤드라인
+// 본편 블록 "뉴스 언론사: 제목 | 요약"도 뉴스로 읽는다.
+const cleanResult = (x) => (x && typeof x.title === 'string' && x.title.trim() ? { title: str(x.title, 120).trim(), site: str(x.site, 80).trim(), desc: str(x.desc, 300).trim() } : null);
+export function cleanWeb(r = {}) {
+  const x = r && typeof r === 'object' ? r : {};
+  const searches = (Array.isArray(x.searches) ? x.searches : []).filter((s) => s && typeof s.q === 'string' && s.q.trim()).map((s) => ({
+    id: str(s.id, 40) || rid('w'), q: str(s.q, 100).trim(), results: (Array.isArray(s.results) ? s.results : []).map(cleanResult).filter(Boolean).slice(0, 10),
+    at: Number.isFinite(s.at) ? s.at : null, seq: Number.isFinite(s.seq) ? s.seq : 0, ts: Number(s.ts) || 0,
+  })).slice(-100);
+  const pages = (Array.isArray(x.pages) ? x.pages : []).filter((p) => p && typeof p.title === 'string' && p.title.trim()).map((p) => ({
+    id: str(p.id, 40) || rid('p'), key: str(p.key, 200), title: str(p.title, 120).trim(), site: str(p.site, 80).trim(), desc: str(p.desc, 300), q: str(p.q, 100),
+    body: str(p.body, 8000), mark: !!p.mark, at: Number.isFinite(p.at) ? p.at : null, seq: Number.isFinite(p.seq) ? p.seq : 0, ts: Number(p.ts) || 0,
+  })).slice(-200);
+  const news = (Array.isArray(x.news) ? x.news : []).filter((n) => n && typeof n.title === 'string' && n.title.trim()).map((n) => ({
+    id: str(n.id, 40) || rid('n'), src: str(n.src, 30).trim(), title: str(n.title, 120).trim(), desc: str(n.desc, 300).trim(),
+    at: Number.isFinite(n.at) ? n.at : null, seq: Number.isFinite(n.seq) ? n.seq : 0,
+  })).slice(-80);
+  return { searches, pages, news, newsAt: Number.isFinite(x.newsAt) ? x.newsAt : null };
+}
+// 뉴스 보기: 본편 블록 뉴스 + 폰 뉴스, 최신순
+export function buildNewsView(phone, fold) {
+  const idxOf = makeIdxOf(fold.ids);
+  const out = (fold.news || []).map((n) => ({ id: `s:${n.msgId}:${n.line}`, src: n.src, title: n.title, desc: n.desc, at: n.at, from: 'story', pos: n.idx * 1000 + n.line }));
+  for (const n of phone.web.news) out.push({ ...n, from: 'phone', pos: n.seq });
+  out.sort((a, b) => (a.at != null && b.at != null && a.at !== b.at ? b.at - a.at : b.pos - a.pos));
+  return out;
+}
+// 기록(검색·열어본 페이지), 최신순
+export function webHistory(phone) {
+  return [
+    ...phone.web.searches.map((s) => ({ kind: 'search', id: s.id, q: s.q, at: s.at, seq: s.seq })),
+    ...phone.web.pages.map((p) => ({ kind: 'page', id: p.id, title: p.title, site: p.site, desc: p.desc, at: p.at, seq: p.seq })),
+  ].sort((a, b) => b.seq - a.seq);
+}
+// 모델 출력
+// 검색: [결과] 제목 | 사이트 | 요약
+export function parseResults(text) {
+  const out = [];
+  for (const raw of String(text || '').replace(/```[a-z]*\n?|```/gi, '').split(/\r?\n/)) {
+    const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/^\s*\[\s*결과\s*\]\s*/, '').trim();
+    const f = line.split(/\s*\|\s*/);
+    if (f.length < 2 || !f[0]) continue;
+    const r = cleanResult({ title: f[0].replace(/^\*+|\*+$/g, ''), site: f.length >= 3 ? f[1] : '', desc: f.length >= 3 ? f.slice(2).join(' | ') : f[1] });
+    if (r) out.push(r);
+  }
+  return out.slice(0, 8);
+}
+// 뉴스: [뉴스 -분] 언론사: 제목 | 요약
+const NTAG = /^\s*\[\s*뉴스\s*(?:([-+]?\s*\d{1,4})\s*(분|시간)?)?\s*\]\s*([^:：\n]{1,30}?)\s*[:：]\s*(.+)$/;
+export function parseNews(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const m = raw.match(NTAG);
+    if (!m) continue;
+    const [title, ...rest] = m[4].split(/\s*\|\s*/);
+    if (!title.trim()) continue;
+    out.push({ src: m[3].trim(), title: title.trim().slice(0, 120), desc: rest.join(' ').trim().slice(0, 300), ago: m[1] ? Math.min(Math.abs(parseInt(m[1].replace(/\s/g, ''), 10)) * (m[2] === '시간' ? 60 : 1), 60 * 24 * 3) : 0 });
+  }
+  return out.slice(0, 10);
+}
+// 페이지: [페이지] 제목 | 사이트, 그 뒤 본문
+export function parsePage(text) {
+  const lines = String(text || '').replace(/```[a-z]*\n?|```/gi, '').split(/\r?\n/);
+  let title = '', site = '';
+  const i = lines.findIndex((l) => /^\s*\[\s*페이지\s*\]/.test(l));
+  if (i >= 0) {
+    const f = lines[i].replace(/^\s*\[\s*페이지\s*\]\s*/, '').split(/\s*\|\s*/);
+    title = (f[0] || '').trim(); site = (f[1] || '').trim();
+    lines.splice(0, i + 1);
+  }
+  const body = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 7000);
+  return { title: title.slice(0, 120), site: site.slice(0, 80), body };
+}
+// 검색어·페이지와 관련된 사람(카드를 넣을 사람)
+export function webPeople(view, text) {
+  const t = norm(text);
+  if (!t) return [];
+  return Object.values(view.people).filter((p) => !p.auto && [p.name, p.nick, p.handle].some((n) => n && norm(n).length >= 2 && t.includes(norm(n)))).map((p) => p.id);
+}
+const webWorldLine = (phone) => `세계: ${phone.cfg.webWorld || phone.cfg.snsWorld || '본편 이야기와 같은 세계·시대(인물 카드와 최근 장면으로 판단)'}`;
+const webPublic = (view, phone, sns) => {
+  const ppl = Object.values(view.people).filter((p) => !p.auto).map((p) => `${p.name}${p.sns && p.handle ? ` (SNS @${p.handle})` : ''}${p.bio ? ` — ${cut(p.bio, 60)}` : ''}`);
+  const posts = (sns || []).filter((p) => p.from !== 'me' && view.people[p.from]).slice(0, 5).map((p) => snsPostLine(view, phone, p, { comments: 0 }));
+  return [ppl.length ? `[폰 주인 주변 사람]\n${ppl.join('\n')}` : '', posts.length ? `[그들의 공개 SNS 최근 글]\n${posts.join('\n')}` : ''].filter(Boolean).join('\n\n');
+};
+const WEB_RULES = [
+  '- 이 이야기 세계 안의 인터넷이다. 실존 사이트 이름을 써도 되고, 이 세계에 있을 만한 사이트를 만들어도 된다.',
+  '- 인물에 관한 정보는 그 세계에 공개되어 있을 만한 것만(SNS·기사·공식 소개·남들의 언급). 카드의 비밀·속마음·폰 주인만 아는 일은 나오지 않는다. 대부분의 사람은 검색해도 거의 안 나온다.',
+];
+export function buildSearchMessages({ view, phone, cards, recentStory, clock, personaName, q, sns }) {
+  const me = phone.me.nick;
+  const sys = [
+    `너는 ${me}(${personaName || phone.me.name})의 폰 속 검색 엔진이다. 검색어 「${q}」의 검색 결과 5~7개를 쓴다.`,
+    webWorldLine(phone),
+    '여러 종류를 섞는다: 백과·뉴스·블로그 후기·커뮤니티 글·공식 사이트·쇼핑·지도 등 검색어에 맞게.',
+    '',
+    '출력 형식 — 이 줄들만:',
+    '[결과] 페이지 제목 | 사이트 이름(또는 주소) | 검색 결과에 보이는 요약 한두 문장',
+    '',
+    ...WEB_RULES,
+  ].join('\n');
+  const ctx = [
+    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
+    cards.length ? `[검색어와 관련 있는 인물 — 공개될 만한 것만 쓴다]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
+    webPublic(view, phone, sns),
+    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+  ].filter(Boolean).join('\n\n');
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n검색어: ${q}\n형식대로만 써라.` }];
+}
+export function buildPageMessages({ view, phone, cards, recentStory, clock, personaName, target, sns }) {
+  const me = phone.me.nick;
+  const what = target.kind === 'news' ? `뉴스 기사 「${target.title}」(${target.site || '언론사'})${target.desc ? ` — ${target.desc}` : ''}`
+    : target.kind === 'addr' ? `주소창에 친 「${target.q}」의 웹페이지`
+      : `검색 결과 「${target.title}」(${target.site || '사이트'})${target.desc ? ` — ${target.desc}` : ''}${target.q ? ` (검색어: ${target.q})` : ''}`;
+  const sys = [
+    `너는 ${me}(${personaName || phone.me.name})의 폰 속 웹 브라우저다. ${what}을 연다. 그 페이지에 보이는 내용을 쓴다.`,
+    webWorldLine(phone),
+    '사이트 성격에 맞게: 백과는 개요·항목, 뉴스는 기사(기자 이름·날짜), 블로그는 1인칭 후기와 사진 설명, 쇼핑은 상품·가격·후기, 커뮤니티는 글과 댓글, 공식 사이트는 소개·메뉴. 400~1200자.',
+    '',
+    '출력 형식:',
+    '[페이지] 제목 | 사이트',
+    '본문 (## 소제목, - 목록, [사진: 설명] 가능. 다른 꾸밈·코드 블록 없이)',
+    '',
+    ...WEB_RULES,
+  ].join('\n');
+  const ctx = [
+    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
+    cards.length ? `[페이지와 관련 있는 인물 — 공개될 만한 것만 쓴다]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
+    webPublic(view, phone, sns),
+    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+  ].filter(Boolean).join('\n\n');
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로 페이지를 써라.` }];
+}
+export function buildNewsMessages({ view, phone, recentStory, clock, personaName, news }) {
+  const sys = [
+    `너는 ${phone.me.nick}(${personaName || phone.me.name})의 폰 포털의 뉴스 헤드라인을 채운다. 새 헤드라인 5~8개.`,
+    webWorldLine(phone),
+    '사회·연예·IT·경제·스포츠·날씨·지역 등을 섞는다. 본편에서 일어난 일이 세상에 알려질 만하면(사건·공연·출시 등) 넣을 수 있다. 사적인 일은 넣지 않는다.',
+    '',
+    '출력 형식 — 이 줄들만:',
+    '[뉴스 -분] 언론사: 제목 | 요약 한 문장      (-분 = 몇 분 전 기사인지 0~600)',
+  ].join('\n');
+  const ctx = [
+    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
+    webPublic(view, phone, []),
+    recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
+    news.length ? `[이미 있는 헤드라인 — 되풀이하지 않는다]\n${news.slice(0, 15).map((n) => `${n.src}: ${n.title}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
+}
+
 // ── 선톡(먼저 연락) ──
 // 후보: 활동 1 이상인 사람. 출력은 본편 블록과 같은 줄(DM/문자/채널)이라 parseBlock으로 읽는다.
 export function buildProactiveMessages({ view, phone, cards, recentStory, clock, personaName, since }) {
@@ -979,7 +1140,7 @@ export function buildOrganizeMessages({ view, phone, targets }) {
 export const parseNotes = (text) => String(text || '').split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter((l) => l && l.length > 3).slice(0, 12).map((l) => l.slice(0, 300));
 
 // ── 본편에 넣을 글 ──
-export function buildInjection({ view, phone, fold, clock, personaName, recentLimit = 30, sns = [], comm = [] }) {
+export function buildInjection({ view, phone, fold, clock, personaName, recentLimit = 30, sns = [], comm = [], news = [] }) {
   const me = personaName || phone.me.name;
   const idxOf = makeIdxOf(fold.ids);
   const lastAssistant = (() => { for (let i = fold.ids.length - 1; i >= 0; i--) if (fold.roles?.[i] === 'assistant') return i; return -1; })();
@@ -1013,6 +1174,10 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
   if (commShownList.length) {
     lines.push('', '커뮤니티(최근 — 익명 글의 [실제: …]는 쓴 본인만 안다):', ...commShownList.map((q) => { const b = phone.comm.boards.find((x) => x.id === q.board); return `[${b?.name || '?'}] ${commPostLine(b, view, phone, q)}`; }));
   }
+  // 웹: 검색·열어본 기록은 폰 주인만 안다. 뉴스는 공개
+  const wh = webHistory(phone).slice(0, 6);
+  if (wh.length) lines.push('', `웹 기록(최근 — ${me}만 안다. 다른 사람은 폰을 보지 않는 한 모른다):`, ...wh.map((h) => `- ${h.at != null ? `${fmtHM(h.at)} ` : ''}${h.kind === 'search' ? `검색 "${h.q}"` : `열어봄 「${h.title}」${h.site ? `(${h.site})` : ''}${h.desc ? `: ${cut(h.desc, 100)}` : ''}`}`));
+  if (news.length) lines.push('', '뉴스(최근, 공개 — 누구나 봤을 수 있다):', ...news.slice(0, 4).map((n) => `- ${n.src}: ${n.title}${n.desc ? ` — ${cut(n.desc, 100)}` : ''}`));
   lines.push(
     '',
     '규칙:',
@@ -1024,7 +1189,7 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
       '기록 — 시간·장소는 스토리그룹 상태 블록(<state_update>)의 시간·장소 줄을 커넥트폰도 함께 읽는다(시계는 하나). 그 줄의 시간은 위 "지금"(폰에서 흐른 시간 포함)에서 이어서, "2026년 3월 14일(토) 23:40"처럼 시:분까지 적는다.',
       '이번 응답에서 폰으로 메시지가 오갔거나 상태가 바뀌었을 때만, 응답 맨 끝에 아래 블록을 따로 붙인다(화면에서는 숨겨진다). 없으면 붙이지 않는다:',
       '<connect>',
-      `DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문   (한 줄에 하나)`,
+      `DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문 | 뉴스 언론사: 제목 | 요약   (한 줄에 하나)`,
       '상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름   (바뀌었을 때만)',
       '</connect>',
     ] : [
@@ -1032,7 +1197,7 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
       '<connect>',
       '시간: YYYY-MM-DD HH:MM  ← 이번 응답이 끝나는 시점. 필수',
       `장소: ${me}가 있는 곳`,
-      `(이번 응답에서 폰으로 메시지가 오갔거나 SNS·커뮤니티에 글이 올라왔을 때만, 한 줄에 하나) DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문`,
+      `(이번 응답에서 폰으로 메시지가 오갔거나 SNS·커뮤니티에 글이나 뉴스가 올라왔을 때만, 한 줄에 하나) DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문 | 뉴스 언론사: 제목 | 요약`,
       '(바뀌었을 때만) 상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름',
       '</connect>',
     ]),
@@ -1055,6 +1220,8 @@ export function blockSummary(content) {
   const msgs = cmds.filter((c) => c.k === 'msg');
   const posts = cmds.filter((c) => c.k === 'sns');
   const cposts = cmds.filter((c) => c.k === 'comm');
+  const news = cmds.filter((c) => c.k === 'news');
+  if (!msgs.length && !posts.length && !cposts.length && news.length) return `📱 뉴스 ${news.length}개 (${news.map((n) => n.title).join(', ').slice(0, 60)})`;
   if (!msgs.length && !posts.length && cposts.length) return `📱 커뮤니티 새 글 ${cposts.length}개 (${[...new Set(cposts.map((c) => c.board))].join(', ')})`;
   const time = cmds.find((c) => c.k === 'time');
   if (!msgs.length && posts.length) return `📱 ${time ? `${time.v.replace(/^.*?(\d{1,2}:\d{2}).*$/, '$1')} · ` : ''}SNS 새 글 ${posts.length}개 (${[...new Set(posts.map((p) => p.from))].join(', ')})`;
@@ -1178,7 +1345,8 @@ export function start(api) {
     const clock = clockNow(fold, phone);
     const sns = buildSnsView(phone, fold, view, personaName);
     const comm = buildCommView(phone, fold, view, personaName);
-    return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns, comm };
+    const news = buildNewsView(phone, fold);
+    return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns, comm, news };
   };
 
   // 화면에 보낼 것
@@ -1214,6 +1382,7 @@ export function start(api) {
       snsBusy: [...(snsBusy.get(`${user}:${c.chat.id}`) || [])],
       boards: c.phone.comm.boards.map(({ crowd, ...b }) => ({ ...b, crowd: crowd.slice().reverse() })),
       comm: c.comm.slice(0, 400).map(({ id, board, from, shown, title, text, up, upped, views, comments, at, src }) => ({ id, board, from, shown, title, text, up, upped, views, comments: comments.slice(-100), at, src })),
+      web: { searches: c.phone.web.searches.slice().reverse(), pages: c.phone.web.pages.slice().reverse(), news: c.news.slice(0, 60).map(({ pos, ...n }) => n), newsAt: c.phone.web.newsAt },
       settings,
     };
   };
@@ -1410,6 +1579,63 @@ export function start(api) {
     });
   });
 
+  // ── 웹: 검색·페이지·뉴스 (모델 1회씩) ──
+  const webCards = (c, text, user) => cardsFor(c, webPeople(c.view, text).filter((id) => c.phone.people[id]?.characterId || c.phone.people[id]?.note), user);
+  const webSearch = (chatId, user, searchId) => snsJob(chatId, user, `w:${searchId}`, async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    const srch = c.phone?.web.searches.find((x) => x.id === searchId);
+    if (!srch) return;
+    const cards = await webCards(c, srch.q, user);
+    const text = await callLLM(user, buildSearchMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, q: srch.q, sns: c.sns }), settings);
+    const results = parseResults(text);
+    if (!results.length) { log('info', `검색 결과를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('검색 결과를 읽지 못했습니다. 다시 검색해 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const t = cc.phone.web.searches.find((x) => x.id === searchId);
+      if (!t) return;
+      t.results = results;
+      await savePhone(cc.phone, user);
+    });
+  });
+  const webPage = (chatId, user, pageId) => snsJob(chatId, user, `w:${pageId}`, async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    const pg = c.phone?.web.pages.find((x) => x.id === pageId);
+    if (!pg) return;
+    const kind = pg.key.startsWith('n:') ? 'news' : pg.key.startsWith('a:') ? 'addr' : 'search';
+    const cards = await webCards(c, `${pg.title} ${pg.desc} ${pg.q}`, user);
+    const text = await callLLM(user, buildPageMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, target: { kind, title: pg.title, site: pg.site, desc: pg.desc, q: pg.q }, sns: c.sns }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) });
+    const r = parsePage(text);
+    if (!r.body) { log('info', `페이지를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('페이지를 읽지 못했습니다. 다시 불러와 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const t = cc.phone.web.pages.find((x) => x.id === pageId);
+      if (!t) return;
+      t.body = r.body;
+      if (kind === 'addr' && r.title) { t.title = r.title; t.site = r.site || t.site; }
+      if (!t.site && r.site) t.site = r.site;
+      await savePhone(cc.phone, user);
+    });
+  });
+  const newsRefresh = (chatId, user) => snsJob(chatId, user, 'news', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) throw new Error('폰이 없습니다.');
+    const text = await callLLM(user, buildNewsMessages({ view: c.view, phone: c.phone, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, news: c.news }), settings);
+    const list = parseNews(text);
+    if (!list.length) { log('info', `뉴스를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('뉴스를 읽지 못했습니다. 다시 눌러 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const web = cc.phone.web;
+      const now = cc.clock.min;
+      for (const n of list.sort((a, z) => z.ago - a.ago)) { cc.phone.seq += 1; web.news.push({ id: rid('n'), src: n.src, title: n.title, desc: n.desc, at: now != null ? now - n.ago : null, seq: cc.phone.seq }); }
+      web.news = web.news.slice(-80);
+      web.newsAt = now ?? web.newsAt ?? 0;
+      await savePhone(cc.phone, user);
+    });
+  });
+
   // ── 선톡: 누가 먼저 연락할지 모델에게 묻고, 연락이 오면 폰 메시지로 넣는다(시계는 그대로) ──
   const proactive = (chatId, user, since) => snsJob(chatId, user, 'dm', async () => {
     const settings = await loadSettings(user);
@@ -1466,12 +1692,17 @@ export function start(api) {
       for (const b of c.phone.comm.boards) if (b.auto && (b.at == null || now < b.at)) { b.at = now; changed = true; }
       const stale = c.phone.comm.boards.filter((b) => b.auto && b.at != null && now - b.at >= cfg.commEvery * 60).sort((a, z) => a.at - z.at)[0];
       if (stale) { stale.at = now; due.board = stale.id; changed = true; }
+      // 뉴스: 한 번이라도 불러온 뒤부터
+      const web = c.phone.web;
+      if (web.newsAt != null && now < web.newsAt) { web.newsAt = now; changed = true; }
+      else if (web.newsAt != null && cfg.newsAuto && now - web.newsAt >= cfg.newsEvery * 60) { web.newsAt = now; due.news = true; changed = true; }
       if (auto.dmAt == null || now < auto.dmAt) { auto.dmAt = now; changed = true; }
       else if (cfg.dm && now - auto.dmAt >= cfg.dmGap) { due.dm = now - auto.dmAt; auto.dmAt = now; changed = true; if (Math.random() >= DM_CHANCE[cfg.dmFreq]) due.dm = 0; }
       if (changed) await savePhone(c.phone, user);
     }); } finally { ticking.delete(k); }
     if (due.sns) snsRefresh(chatId, user);
     if (due.board) commRefresh(chatId, user, due.board);
+    if (due.news) newsRefresh(chatId, user);
     if (due.dm) proactive(chatId, user, due.dm);
     return due;
   };
@@ -1722,7 +1953,7 @@ export function start(api) {
       const settings = await loadSettings(user);
       const c = await ctxOf(chatId, user);
       if (!c.phone) return { text: '' };
-      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm }) };
+      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm, news: c.news }) };
     },
     async saveTheme({ chatId, theme, asDefault }, user) {
       return serial(user, async () => {
@@ -1889,6 +2120,85 @@ export function start(api) {
         return publicState(await ctxOf(chatId, user), user);
       });
     },
+    // ── 웹 ──
+    async webSearch({ chatId, q }, user) {
+      const query = str(q, 100).trim();
+      if (!query) throw new Error('검색어를 적어 주세요.');
+      const id = await serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        c.phone.seq += 1;
+        const srch = { id: rid('w'), q: query, results: [], at: c.clock.min, seq: c.phone.seq, ts: Date.now() };
+        c.phone.web.searches.push(srch);
+        c.phone.web.searches = c.phone.web.searches.slice(-100);
+        await savePhone(c.phone, user);
+        return srch.id;
+      });
+      webSearch(chatId, user, id);
+      return { ...(await publicState(await ctxOf(chatId, user), user)), searchId: id };
+    },
+    async webRetry({ chatId, searchId, pageId }, user) {
+      if (searchId) webSearch(chatId, user, searchId);
+      if (pageId) webPage(chatId, user, pageId);
+      return { started: true };
+    },
+    // 열기: 검색 결과(searchId+idx) / 뉴스(newsId) / 주소(addr). 이미 연 페이지면 그것을 돌려준다
+    async webOpen({ chatId, searchId, idx, newsId, addr }, user) {
+      const r = await serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        const web = c.phone.web;
+        let key, base;
+        if (newsId) {
+          const n = c.news.find((x) => x.id === newsId);
+          if (!n) throw new Error('뉴스를 찾지 못했습니다.');
+          key = `n:${newsId}`; base = { title: n.title, site: n.src, desc: n.desc, q: '' };
+        } else if (searchId) {
+          const sr = web.searches.find((x) => x.id === searchId);
+          const it = sr?.results[clampInt(idx, 0, 9, 0)];
+          if (!it) throw new Error('검색 결과를 찾지 못했습니다.');
+          key = `r:${it.site}|${it.title}`; base = { title: it.title, site: it.site, desc: it.desc, q: sr.q };
+        } else {
+          const a = str(addr, 100).trim();
+          if (!a) throw new Error('주소를 적어 주세요.');
+          key = `a:${a.toLowerCase()}`; base = { title: a, site: a.replace(/^https?:\/\//, '').split('/')[0], desc: '', q: a };
+        }
+        const old = web.pages.find((x) => x.key === key);
+        c.phone.seq += 1;
+        if (old) { old.seq = c.phone.seq; old.at = c.clock.min; web.pages = [...web.pages.filter((x) => x !== old), old]; await savePhone(c.phone, user); return { id: old.id, need: !old.body }; }
+        const pg = { id: rid('p'), key, ...base, body: '', mark: false, at: c.clock.min, seq: c.phone.seq, ts: Date.now() };
+        web.pages.push(pg);
+        web.pages = web.pages.filter((x, i, l) => x.mark || i >= l.length - 200);
+        await savePhone(c.phone, user);
+        return { id: pg.id, need: true };
+      });
+      if (r.need) webPage(chatId, user, r.id);
+      return { ...(await publicState(await ctxOf(chatId, user), user)), pageId: r.id };
+    },
+    async webMark({ chatId, pageId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const pg = c.phone?.web.pages.find((x) => x.id === pageId);
+        if (pg) { pg.mark = !pg.mark; await savePhone(c.phone, user); }
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    // 기록 지우기: 검색 하나 / 페이지 하나 / 전부(즐겨찾기는 남김)
+    async webDelete({ chatId, searchId, pageId, all }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const web = c.phone.web;
+        if (all) { web.searches = []; web.pages = web.pages.filter((x) => x.mark); }
+        if (searchId) web.searches = web.searches.filter((x) => x.id !== searchId);
+        if (pageId) web.pages = web.pages.filter((x) => x.id !== pageId);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async newsRefresh({ chatId }, user) {
+      newsRefresh(chatId, user);
+      return { started: true };
+    },
     async snsRefresh({ chatId }, user) {
       snsRefresh(chatId, user);
       return { started: true };
@@ -1940,7 +2250,7 @@ export function start(api) {
       const c = await ctxOf(chatId, user, { msgs: cutToPrompt(all, messages, context.generationType) });
       if (!c.phone) return messages;
       const persona = context.personaId ? await personaOf(user, context.personaId) : null;
-      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm });
+      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm, news: c.news });
       return [...messages, { role: 'system', content: text }];
     } catch (e) {
       if (e?.name === 'AbortError') throw e;

@@ -206,3 +206,28 @@ test('SNS: 본편 블록·피드 줄·반응 줄', async () => {
   assert.match(inj, /하루: 야식/);
   assert.match(inj, /SNS 이름: 글 \[사진: 설명\]/);
 });
+
+test('웹: 줄 읽기·본편 뉴스·주입', async () => {
+  const { parseResults, parseNews, parsePage, cleanWeb, buildNewsView, webHistory } = await import('../src/core.js');
+  assert.deepEqual(parseResults('[결과] 권태오 - 위키 | wiki.kr | 인디 개발자\n1. 콜백 블로그 | blog.kr | 후기\n아무 말\n제목만 | 요약만'), [
+    { title: '권태오 - 위키', site: 'wiki.kr', desc: '인디 개발자' }, { title: '콜백 블로그', site: 'blog.kr', desc: '후기' }, { title: '제목만', site: '', desc: '요약만' }]);
+  assert.deepEqual(parseNews('[뉴스 -30] 한빛일보: 폭설 | 출근길 주의\n[뉴스 -2시간] 연합: 게임쇼 개막\n잡담'), [
+    { src: '한빛일보', title: '폭설', desc: '출근길 주의', ago: 30 }, { src: '연합', title: '게임쇼 개막', desc: '', ago: 120 }]);
+  assert.deepEqual(parsePage('```\n[페이지] 권태오 | wiki.kr\n## 개요\n인디 개발자.\n\n\n\n- 콜백\n```'), { title: '권태오', site: 'wiki.kr', body: '## 개요\n인디 개발자.\n\n- 콜백' });
+  assert.equal(parsePage('그냥 본문').body, '그냥 본문');
+  const fold = foldChat([{ id: 'a1', role: 'assistant', content: '본문\n<connect>\n시간: 2026-03-14 23:40\n뉴스 한빛일보: 게임사 화재 | 인명 피해 없음\n</connect>' }]);
+  assert.deepEqual(fold.news.map((n) => [n.src, n.title, n.desc]), [['한빛일보', '게임사 화재', '인명 피해 없음']]);
+  assert.match(blockSummary('<connect>\n뉴스 한빛일보: 게임사 화재\n</connect>'), /뉴스 1개/);
+  const phone = cleanPhone({ me: { name: '하루', nick: '하루' }, web: { searches: [{ id: 'w1', q: '콜백 마감', results: [], at: mkMin(2026, 3, 14, 23, 10), seq: 1 }], pages: [{ id: 'p1', key: 'r:x', title: '마감 버티는 법', site: 'blog.kr', desc: '커피', at: mkMin(2026, 3, 14, 23, 12), seq: 2, mark: true }], news: [{ id: 'n1', src: '연합', title: '폭설', at: mkMin(2026, 3, 14, 22, 0), seq: 3 }] } }, 'c1');
+  assert.equal(phone.seq, 3);
+  assert.deepEqual(webHistory(phone).map((h) => h.kind), ['page', 'search']);
+  assert.deepEqual(cleanWeb({ pages: [{ title: '' }], searches: [{ q: ' ' }] }), { searches: [], pages: [], news: [], newsAt: null });
+  const news = buildNewsView(phone, fold);
+  assert.deepEqual(news.map((n) => n.title), ['게임사 화재', '폭설']);
+  const view = buildView(phone, fold, '하루');
+  const inj = buildInjection({ view, phone, fold, clock: clockNow(fold, phone), personaName: '하루', news });
+  assert.match(inj, /웹 기록\(최근 — 하루만 안다/);
+  assert.match(inj, /23:12 열어봄 「마감 버티는 법」\(blog\.kr\): 커피\n- 23:10 검색 "콜백 마감"/);
+  assert.match(inj, /뉴스\(최근, 공개[^\n]*\n- 한빛일보: 게임사 화재 — 인명 피해 없음/);
+  assert.match(inj, /뉴스 언론사: 제목 \| 요약/);
+});

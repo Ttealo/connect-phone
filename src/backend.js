@@ -5,6 +5,7 @@ import {
   cleanTheme, buildSnsView, parseFeed, parseReactions, buildFeedMessages, buildReactMessages, snsAuthor, cleanPost,
   cleanCfg, updateCrowd, buildProactiveMessages, parseBlock, isMeName, findServer, snsCast,
   cleanBoard, cleanCPost, buildCommView, parseBoard, parseCommReactions, buildBoardMessages, buildCommReactMessages, commAuthor, commName, BOARD_PRESETS,
+  buildNewsView, parseResults, parseNews, parsePage, webPeople, buildSearchMessages, buildPageMessages, buildNewsMessages,
 } from './core.js';
 
 // 커넥트폰 백엔드. 2026-12-08 Claude.
@@ -121,7 +122,8 @@ export function start(api) {
     const clock = clockNow(fold, phone);
     const sns = buildSnsView(phone, fold, view, personaName);
     const comm = buildCommView(phone, fold, view, personaName);
-    return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns, comm };
+    const news = buildNewsView(phone, fold);
+    return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns, comm, news };
   };
 
   // 화면에 보낼 것
@@ -157,6 +159,7 @@ export function start(api) {
       snsBusy: [...(snsBusy.get(`${user}:${c.chat.id}`) || [])],
       boards: c.phone.comm.boards.map(({ crowd, ...b }) => ({ ...b, crowd: crowd.slice().reverse() })),
       comm: c.comm.slice(0, 400).map(({ id, board, from, shown, title, text, up, upped, views, comments, at, src }) => ({ id, board, from, shown, title, text, up, upped, views, comments: comments.slice(-100), at, src })),
+      web: { searches: c.phone.web.searches.slice().reverse(), pages: c.phone.web.pages.slice().reverse(), news: c.news.slice(0, 60).map(({ pos, ...n }) => n), newsAt: c.phone.web.newsAt },
       settings,
     };
   };
@@ -353,6 +356,63 @@ export function start(api) {
     });
   });
 
+  // ── 웹: 검색·페이지·뉴스 (모델 1회씩) ──
+  const webCards = (c, text, user) => cardsFor(c, webPeople(c.view, text).filter((id) => c.phone.people[id]?.characterId || c.phone.people[id]?.note), user);
+  const webSearch = (chatId, user, searchId) => snsJob(chatId, user, `w:${searchId}`, async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    const srch = c.phone?.web.searches.find((x) => x.id === searchId);
+    if (!srch) return;
+    const cards = await webCards(c, srch.q, user);
+    const text = await callLLM(user, buildSearchMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, q: srch.q, sns: c.sns }), settings);
+    const results = parseResults(text);
+    if (!results.length) { log('info', `검색 결과를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('검색 결과를 읽지 못했습니다. 다시 검색해 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const t = cc.phone.web.searches.find((x) => x.id === searchId);
+      if (!t) return;
+      t.results = results;
+      await savePhone(cc.phone, user);
+    });
+  });
+  const webPage = (chatId, user, pageId) => snsJob(chatId, user, `w:${pageId}`, async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    const pg = c.phone?.web.pages.find((x) => x.id === pageId);
+    if (!pg) return;
+    const kind = pg.key.startsWith('n:') ? 'news' : pg.key.startsWith('a:') ? 'addr' : 'search';
+    const cards = await webCards(c, `${pg.title} ${pg.desc} ${pg.q}`, user);
+    const text = await callLLM(user, buildPageMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, target: { kind, title: pg.title, site: pg.site, desc: pg.desc, q: pg.q }, sns: c.sns }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) });
+    const r = parsePage(text);
+    if (!r.body) { log('info', `페이지를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('페이지를 읽지 못했습니다. 다시 불러와 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const t = cc.phone.web.pages.find((x) => x.id === pageId);
+      if (!t) return;
+      t.body = r.body;
+      if (kind === 'addr' && r.title) { t.title = r.title; t.site = r.site || t.site; }
+      if (!t.site && r.site) t.site = r.site;
+      await savePhone(cc.phone, user);
+    });
+  });
+  const newsRefresh = (chatId, user) => snsJob(chatId, user, 'news', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) throw new Error('폰이 없습니다.');
+    const text = await callLLM(user, buildNewsMessages({ view: c.view, phone: c.phone, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, news: c.news }), settings);
+    const list = parseNews(text);
+    if (!list.length) { log('info', `뉴스를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('뉴스를 읽지 못했습니다. 다시 눌러 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const web = cc.phone.web;
+      const now = cc.clock.min;
+      for (const n of list.sort((a, z) => z.ago - a.ago)) { cc.phone.seq += 1; web.news.push({ id: rid('n'), src: n.src, title: n.title, desc: n.desc, at: now != null ? now - n.ago : null, seq: cc.phone.seq }); }
+      web.news = web.news.slice(-80);
+      web.newsAt = now ?? web.newsAt ?? 0;
+      await savePhone(cc.phone, user);
+    });
+  });
+
   // ── 선톡: 누가 먼저 연락할지 모델에게 묻고, 연락이 오면 폰 메시지로 넣는다(시계는 그대로) ──
   const proactive = (chatId, user, since) => snsJob(chatId, user, 'dm', async () => {
     const settings = await loadSettings(user);
@@ -409,12 +469,17 @@ export function start(api) {
       for (const b of c.phone.comm.boards) if (b.auto && (b.at == null || now < b.at)) { b.at = now; changed = true; }
       const stale = c.phone.comm.boards.filter((b) => b.auto && b.at != null && now - b.at >= cfg.commEvery * 60).sort((a, z) => a.at - z.at)[0];
       if (stale) { stale.at = now; due.board = stale.id; changed = true; }
+      // 뉴스: 한 번이라도 불러온 뒤부터
+      const web = c.phone.web;
+      if (web.newsAt != null && now < web.newsAt) { web.newsAt = now; changed = true; }
+      else if (web.newsAt != null && cfg.newsAuto && now - web.newsAt >= cfg.newsEvery * 60) { web.newsAt = now; due.news = true; changed = true; }
       if (auto.dmAt == null || now < auto.dmAt) { auto.dmAt = now; changed = true; }
       else if (cfg.dm && now - auto.dmAt >= cfg.dmGap) { due.dm = now - auto.dmAt; auto.dmAt = now; changed = true; if (Math.random() >= DM_CHANCE[cfg.dmFreq]) due.dm = 0; }
       if (changed) await savePhone(c.phone, user);
     }); } finally { ticking.delete(k); }
     if (due.sns) snsRefresh(chatId, user);
     if (due.board) commRefresh(chatId, user, due.board);
+    if (due.news) newsRefresh(chatId, user);
     if (due.dm) proactive(chatId, user, due.dm);
     return due;
   };
@@ -665,7 +730,7 @@ export function start(api) {
       const settings = await loadSettings(user);
       const c = await ctxOf(chatId, user);
       if (!c.phone) return { text: '' };
-      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm }) };
+      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm, news: c.news }) };
     },
     async saveTheme({ chatId, theme, asDefault }, user) {
       return serial(user, async () => {
@@ -832,6 +897,85 @@ export function start(api) {
         return publicState(await ctxOf(chatId, user), user);
       });
     },
+    // ── 웹 ──
+    async webSearch({ chatId, q }, user) {
+      const query = str(q, 100).trim();
+      if (!query) throw new Error('검색어를 적어 주세요.');
+      const id = await serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        c.phone.seq += 1;
+        const srch = { id: rid('w'), q: query, results: [], at: c.clock.min, seq: c.phone.seq, ts: Date.now() };
+        c.phone.web.searches.push(srch);
+        c.phone.web.searches = c.phone.web.searches.slice(-100);
+        await savePhone(c.phone, user);
+        return srch.id;
+      });
+      webSearch(chatId, user, id);
+      return { ...(await publicState(await ctxOf(chatId, user), user)), searchId: id };
+    },
+    async webRetry({ chatId, searchId, pageId }, user) {
+      if (searchId) webSearch(chatId, user, searchId);
+      if (pageId) webPage(chatId, user, pageId);
+      return { started: true };
+    },
+    // 열기: 검색 결과(searchId+idx) / 뉴스(newsId) / 주소(addr). 이미 연 페이지면 그것을 돌려준다
+    async webOpen({ chatId, searchId, idx, newsId, addr }, user) {
+      const r = await serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        const web = c.phone.web;
+        let key, base;
+        if (newsId) {
+          const n = c.news.find((x) => x.id === newsId);
+          if (!n) throw new Error('뉴스를 찾지 못했습니다.');
+          key = `n:${newsId}`; base = { title: n.title, site: n.src, desc: n.desc, q: '' };
+        } else if (searchId) {
+          const sr = web.searches.find((x) => x.id === searchId);
+          const it = sr?.results[clampInt(idx, 0, 9, 0)];
+          if (!it) throw new Error('검색 결과를 찾지 못했습니다.');
+          key = `r:${it.site}|${it.title}`; base = { title: it.title, site: it.site, desc: it.desc, q: sr.q };
+        } else {
+          const a = str(addr, 100).trim();
+          if (!a) throw new Error('주소를 적어 주세요.');
+          key = `a:${a.toLowerCase()}`; base = { title: a, site: a.replace(/^https?:\/\//, '').split('/')[0], desc: '', q: a };
+        }
+        const old = web.pages.find((x) => x.key === key);
+        c.phone.seq += 1;
+        if (old) { old.seq = c.phone.seq; old.at = c.clock.min; web.pages = [...web.pages.filter((x) => x !== old), old]; await savePhone(c.phone, user); return { id: old.id, need: !old.body }; }
+        const pg = { id: rid('p'), key, ...base, body: '', mark: false, at: c.clock.min, seq: c.phone.seq, ts: Date.now() };
+        web.pages.push(pg);
+        web.pages = web.pages.filter((x, i, l) => x.mark || i >= l.length - 200);
+        await savePhone(c.phone, user);
+        return { id: pg.id, need: true };
+      });
+      if (r.need) webPage(chatId, user, r.id);
+      return { ...(await publicState(await ctxOf(chatId, user), user)), pageId: r.id };
+    },
+    async webMark({ chatId, pageId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const pg = c.phone?.web.pages.find((x) => x.id === pageId);
+        if (pg) { pg.mark = !pg.mark; await savePhone(c.phone, user); }
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    // 기록 지우기: 검색 하나 / 페이지 하나 / 전부(즐겨찾기는 남김)
+    async webDelete({ chatId, searchId, pageId, all }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const web = c.phone.web;
+        if (all) { web.searches = []; web.pages = web.pages.filter((x) => x.mark); }
+        if (searchId) web.searches = web.searches.filter((x) => x.id !== searchId);
+        if (pageId) web.pages = web.pages.filter((x) => x.id !== pageId);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async newsRefresh({ chatId }, user) {
+      newsRefresh(chatId, user);
+      return { started: true };
+    },
     async snsRefresh({ chatId }, user) {
       snsRefresh(chatId, user);
       return { started: true };
@@ -883,7 +1027,7 @@ export function start(api) {
       const c = await ctxOf(chatId, user, { msgs: cutToPrompt(all, messages, context.generationType) });
       if (!c.phone) return messages;
       const persona = context.personaId ? await personaOf(user, context.personaId) : null;
-      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm });
+      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm, news: c.news });
       return [...messages, { role: 'system', content: text }];
     } catch (e) {
       if (e?.name === 'AbortError') throw e;

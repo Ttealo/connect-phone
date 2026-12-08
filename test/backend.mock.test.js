@@ -335,3 +335,68 @@ test('커뮤니티: 게시판·익명/닉네임·반응·본편 글·주입·자
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(asked.length, 1);
 });
+
+test('웹: 뉴스·검색·페이지·즐겨찾기·기록·주입·자동', async () => {
+  const h = fakeHost();
+  const asked = [];
+  h.api.generate.quiet = async (req) => {
+    const sys = req.messages[0].content;
+    const user = req.messages[1].content;
+    if (/뉴스 헤드라인을 채운다/.test(sys)) { asked.push({ k: 'news', sys, user }); return { content: '[뉴스 -60] 한빛일보: 폭설 예보 | 출근길 주의\n[뉴스 -10] 게임온: 인디 게임쇼 개막' }; }
+    if (/검색 엔진이다/.test(sys)) { asked.push({ k: 'search', sys, user }); return { content: '[결과] 콜백 - 인디 개발자 | indiedb.kr | 1인 개발 게임 3종\n[결과] 마감 버티는 법 | blog.kr | 커피와 함께' }; }
+    if (/웹 브라우저다/.test(sys)) { asked.push({ k: 'page', sys, user }); return { content: '[페이지] 콜백 개발자 페이지 | indiedb.kr\n## 소개\n1인 개발자.\n- 대표작: 새벽 세 시' }; }
+    return { content: '(답 없음)' };
+  };
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  const wait = async (pred) => { for (let i = 0; i < 200; i++) { const x = await h.ask('state', { chatId: 'chat1' }); if (pred(x)) return x; await new Promise((r) => setTimeout(r, 5)); } throw new Error('시간 초과'); };
+  // 뉴스
+  await h.ask('newsRefresh', { chatId: 'chat1' });
+  let s = await wait((x) => x.web.news.length === 2 && !x.snsBusy.length);
+  assert.deepEqual(s.web.news.map((n) => n.title), ['인디 게임쇼 개막', '폭설 예보']);
+  assert.equal(s.web.newsAt != null, true);
+  // 검색: 인물 이름이 들어가면 그 인물 카드가 들어감(공개될 만한 것만)
+  let r = await h.ask('webSearch', { chatId: 'chat1', q: '콜백 게임' });
+  s = await wait((x) => x.web.searches[0]?.results.length === 2 && !x.snsBusy.length);
+  assert.equal(s.web.searches[0].id, r.searchId);
+  assert.match(asked.find((a) => a.k === 'search').user, /검색어와 관련 있는 인물[^]*### 콜백/);
+  assert.match(asked.find((a) => a.k === 'search').sys, /비밀·속마음·폰 주인만 아는 일은 나오지 않는다/);
+  // 결과 열기 → 본문, 같은 결과 다시 열면 모델을 다시 부르지 않음
+  r = await h.ask('webOpen', { chatId: 'chat1', searchId: r.searchId, idx: 0 });
+  s = await wait((x) => x.web.pages.find((p) => p.id === r.pageId)?.body && !x.snsBusy.length);
+  const pg = s.web.pages.find((p) => p.id === r.pageId);
+  assert.deepEqual([pg.title, pg.site, pg.body], ['콜백 - 인디 개발자', 'indiedb.kr', '## 소개\n1인 개발자.\n- 대표작: 새벽 세 시']);
+  const before = asked.length;
+  const r2 = await h.ask('webOpen', { chatId: 'chat1', searchId: s.web.searches[0].id, idx: 0 });
+  assert.equal(r2.pageId, r.pageId);
+  await new Promise((x) => setTimeout(x, 30));
+  assert.equal(asked.length, before);
+  // 뉴스 열기·주소 열기(주소면 모델이 쓴 제목으로)
+  const nr = await h.ask('webOpen', { chatId: 'chat1', newsId: s.web.news[1].id });
+  await wait((x) => x.web.pages.find((p) => p.id === nr.pageId)?.body);
+  assert.match(asked.at(-1).sys, /뉴스 기사 「폭설 예보」\(한빛일보\)/);
+  const ar = await h.ask('webOpen', { chatId: 'chat1', addr: 'indiedb.kr/callback' });
+  s = await wait((x) => x.web.pages.find((p) => p.id === ar.pageId)?.body && !x.snsBusy.length);
+  assert.equal(s.web.pages.find((p) => p.id === ar.pageId).title, '콜백 개발자 페이지');
+  // 즐겨찾기 → 전부 지우기에도 남음
+  s = await h.ask('webMark', { chatId: 'chat1', pageId: r.pageId });
+  assert.equal(s.web.pages.find((p) => p.id === r.pageId).mark, true);
+  // 주입: 기록은 폰 주인만, 뉴스는 공개
+  let out = await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' });
+  assert.match(out.at(-1).content, /웹 기록\(최근[^\n]*\n- [^\n]*열어봄 「콜백 개발자 페이지」/);
+  assert.match(out.at(-1).content, /검색 "콜백 게임"/);
+  assert.match(out.at(-1).content, /- 게임온: 인디 게임쇼 개막/);
+  s = await h.ask('webDelete', { chatId: 'chat1', all: true });
+  assert.deepEqual([s.web.searches.length, s.web.pages.map((p) => p.id)], [0, [r.pageId]]);
+  // 본편 블록 뉴스
+  h.messages.chat1.push({ id: 'a2', role: 'assistant', content: '본문\n<connect>\n뉴스 한빛일보: 게임사 화재 | 인명 피해 없음\n</connect>' });
+  s = await h.ask('state', { chatId: 'chat1' });
+  assert.deepEqual([s.web.news[0].title, s.web.news[0].from], ['게임사 화재', 'story']);
+  // 자동: 뉴스 주기(1시간)가 지나면 새 뉴스
+  await h.ask('saveCfg', { chatId: 'chat1', cfg: { snsAuto: false, dm: false, newsEvery: 1 } });
+  asked.length = 0;
+  await h.ask('skip', { chatId: 'chat1', minutes: 70 });
+  await wait(() => asked.length === 1);
+  assert.equal(asked[0].k, 'news');
+  assert.match(asked[0].user, /이미 있는 헤드라인[^]*게임사 화재/);
+});
