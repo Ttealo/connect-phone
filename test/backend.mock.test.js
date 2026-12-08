@@ -8,6 +8,7 @@ function fakeHost({ replies = [] } = {}) {
   const handlers = {};
   const sent = [];
   const calls = [];
+  const edits = [];
   const chats = {
     chat1: { id: 'chat1', character_id: 'cb', name: '콜백과의 밤', metadata: {} },
     group1: { id: 'group1', character_id: 'cb', name: '새벽 세 시 길드', metadata: { character_ids: ['cb', 'mg'] } },
@@ -32,7 +33,10 @@ function fakeHost({ replies = [] } = {}) {
       list: async () => [],
     },
     chats: { get: async (id) => chats[id] || null, getActive: async () => chats.chat1 },
-    chat: { getMessages: async (id) => structuredClone(messages[id] || []) },
+    chat: {
+      getMessages: async (id) => structuredClone(messages[id] || []),
+      updateMessage: async (id, mid, patch) => { const m = (messages[id] || []).find((x) => x.id === mid); if (!m) throw new Error('없음'); if (typeof patch.content === 'string') m.content = patch.content; edits.push({ id, mid, patch }); },
+    },
     characters: { get: async (id) => chars[id] || null },
     personas: { get: async (id) => (id === persona.id ? persona : null), getActive: async () => persona },
     connections: { list: async () => [] },
@@ -55,7 +59,7 @@ function fakeHost({ replies = [] } = {}) {
     return r;
   };
   const idle = async () => { for (let i = 0; i < 50; i++) { await new Promise((r) => setTimeout(r, 5)); if (sent.some((s) => s.m.type === 'changed') && !(sent.at(-1)?.m.type === 'changed' && false)) {} } };
-  return { api, handlers, sent, calls, files, messages, chats, ask, idle, setPersona: (p) => { persona = p; } };
+  return { api, handlers, sent, calls, edits, files, messages, chats, ask, idle, setPersona: (p) => { persona = p; } };
 }
 
 test('연결 → DM → 답장 → 시간 → 본편 주입 → 블록 숨김', async () => {
@@ -98,7 +102,7 @@ test('연결 → DM → 답장 → 시간 → 본편 주입 → 블록 숨김', 
   assert.equal(s.clock.since, 0);
   // 표시 처리: 블록 숨기고 폰 알림 줄
   const shown = await h.handlers.process({ origin: 'render', content: h.messages.chat1[1].content, isUser: false, chatId: 'chat1' });
-  assert.equal(shown.content, '어, 왔네.\n\n*📱 23:40 · 폰 메시지 1통 (콜백)*');
+  assert.equal(shown.content, '어, 왔네.\n\n*📱 23:40 · 폰 메시지 1통 (콜백)*\n\n> 📱 23:43 · DM 콜백 · 나: "미안 밥 먹느라" → 콜백: "늦었네 진짜" 외 1통'); // 답장 기록이 그때 마지막 메시지(a1)에 붙음
   assert.equal(await h.handlers.process({ origin: 'render', content: '블록 없음', isUser: false, chatId: 'chat1' }), undefined);
 });
 
@@ -419,4 +423,54 @@ test('추론: 연결에 추론이 묶여 있으면 따르고(토큰 늘림), 아
   await h.ask('newsRefresh', { chatId: 'chat1' });
   s = await wait((x) => x.web.news.length === 2 && !x.snsBusy.length);
   assert.deepEqual([h.calls[1].reasoning, h.calls[1].parameters.max_tokens], [{ source: 'off' }, 1200]);
+});
+
+test('본편 기록·반응·고정·답글·알림', async () => {
+  const h = fakeHost({ replies: ['반응 콜백: 😂\n[+1] 콜백: @하루 늦었다고'] });
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  // 본편 DM에 반응·고정
+  let s = await h.ask('react', { chatId: 'chat1', messageId: 's:a1:0', emoji: '👍' });
+  assert.deepEqual(s.threads['dm:c:cb'][0].react, { '👍': ['me'] });
+  s = await h.ask('react', { chatId: 'chat1', messageId: 's:a1:0', emoji: '👍' });
+  assert.equal(s.threads['dm:c:cb'][0].react, undefined);
+  await assert.rejects(h.ask('react', { chatId: 'chat1', messageId: 's:a1:0', emoji: 'abc' }));
+  s = await h.ask('pin', { chatId: 'chat1', messageId: 's:a1:0' });
+  assert.equal(s.threads['dm:c:cb'][0].pin, true);
+  // 답글로 보내고 답장: 반응은 내 메시지에, 알림·본편 기록
+  s = await h.ask('send', { chatId: 'chat1', thread: 'dm:c:cb', text: '미안', re: 's:a1:0' });
+  const mine = s.threads['dm:c:cb'].find((m) => m.text === '미안');
+  assert.equal(mine.re, 's:a1:0');
+  await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
+  for (let i = 0; i < 100 && !h.edits.length; i++) await new Promise((r) => setTimeout(r, 5));
+  s = await h.ask('state', { chatId: 'chat1' });
+  assert.deepEqual(s.threads['dm:c:cb'].find((m) => m.id === mine.id).react, { '😂': ['c:cb'] });
+  assert.equal(s.threads['dm:c:cb'].at(-1).text, '@하루 늦었다고');
+  assert.equal(s.notifs[0].title, '콜백');
+  assert.deepEqual(s.notifs[0].go, { screen: 'chat', thread: 'dm:c:cb' });
+  // 본편 마지막 메시지 끝에 기록이 붙고, 블록은 그대로
+  const last = h.messages.chat1.at(-1).content;
+  assert.match(last, /<connect>[\s\S]*<\/connect>\n\n<cp_log>\n📱 23:42 · DM 콜백 · 나: "미안" → 콜백: "@하루 늦었다고" · 반응 😂\n<\/cp_log>$/);
+  assert.equal(h.edits[0].patch.skipChunkRebuild, true);
+  // 모델에는 기록을 지워서 보냄
+  const out = await h.handlers.intercept([{ role: 'assistant', content: last }, { role: 'user', content: [{ type: 'text', text: 'x\n<cp_log>\n📱 a\n</cp_log>' }] }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' });
+  assert.ok(!/cp_log|📱 23:42/.test(JSON.stringify(out.slice(0, 2))));
+  assert.match(out[0].content, /<connect>/);
+  // 화면: 블록 요약 + 기록 인용
+  const shown = (await h.handlers.process({ origin: 'render', content: last })).content;
+  assert.match(shown, /^어, 왔네\.\n\n\*📱 23:40 · 폰 메시지 1통 \(콜백\)\*\n\n> 📱 23:42 · DM 콜백/);
+  // 시간 굴리기도 기록, 끄면 안 붙음
+  await h.ask('skip', { chatId: 'chat1', minutes: 30 });
+  for (let i = 0; i < 100 && h.edits.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.match(h.messages.chat1.at(-1).content, /📱 00:12 · 폰에서 시간 30분 흐름\n<\/cp_log>$/);
+  await h.ask('saveCfg', { chatId: 'chat1', cfg: { logKinds: ['msg'] } });
+  await h.ask('skip', { chatId: 'chat1', minutes: 10 });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(h.edits.length, 2);
+  // 알림 지우기
+  s = await h.ask('clearNotifs', { chatId: 'chat1' });
+  assert.deepEqual(s.notifs, []);
+  // 지운 메시지의 표시도 지움
+  s = await h.ask('deleteMessage', { chatId: 'chat1', messageId: mine.id });
+  assert.ok(!JSON.parse(JSON.stringify(h.files.get('user1|chats/chat1.json'))).marks[mine.id]);
 });

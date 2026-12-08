@@ -212,5 +212,59 @@ click('.cp-homebar button', '뒤로'); await wait(20);
 ok(/뉴스/.test(text()) && root().querySelector('.cp-wchip')?.textContent === '콜백', '웹: 뒤로 → 포털, 최근 검색');
 click('.cp-sh button', '방문 기록'); await wait(30);
 ok(/🔍 콜백/.test(text()) && /콜백 - 인디 개발자/.test(text()), '웹: 방문 기록');
+// 알림
+click('.cp-homebar button', '홈'); await wait(20);
+ok(Number(root().querySelector('.cp-bell .cp-nbadge')?.textContent) > 0, '홈: 알림 종에 안 읽은 수');
+click('.cp-bell'); await wait(30);
+ok(/알림/.test(root().querySelector('.cp-lh').textContent) && /뉴스/.test(text()) && /커뮤니티|익명 게시판/.test(text()) && /콜백/.test(text()), '알림: 답장·SNS·게시판·뉴스가 모임');
+await wait(10);
+click('.cp-homebar button', '홈'); await wait(20);
+ok(!root().querySelector('.cp-bell .cp-nbadge'), '알림: 보고 나면 안 읽은 수 사라짐');
+click('.cp-bell'); await wait(20);
+[...root().querySelectorAll('.cp-item')].filter((b) => b.querySelector('b')?.textContent === '콜백').at(-1).dispatchEvent(new window.Event('click', { bubbles: true })); await wait(40);
+ok(S_chat(), '알림: 누르면 그 대화방으로');
+function S_chat() { return !!root().querySelector('.cp-chat') && /콜백/.test(root().querySelector('.cp-ch').textContent); }
+// 프로필 사진: 채팅 캐릭터는 Lumiverse 아바타
+ok(root().querySelector('.cp-ch .cp-avi')?.getAttribute('src') === '/api/v1/characters/cb/avatar', '사진: 캐릭터 아바타 주소');
+// 반응
+click('.cp-ln', '판 다 식었다'); await wait(20);
+ok(root().querySelector('.cp-mact'), '메시지 누르면 반응·답글·고정 메뉴');
+click('.cp-mact button', '👍'); await wait(60);
+ok(/👍1/.test(root().querySelector('.cp-rx')?.textContent || '') && root().querySelector('.cp-rx.cp-on'), '반응: 내 👍 표시');
+// 고정
+click('.cp-ln', '판 다 식었다'); await wait(20);
+click('.cp-mact button', '📌 고정'); await wait(60);
+ok(root().querySelector('.cp-pinmark') && [...root().querySelectorAll('.cp-ch button')].some((b) => b.textContent === '📌1'), '고정: 표시·머리 버튼');
+click('.cp-ch button', '고정된 메시지'); await wait(20);
+ok(/고정된 메시지 — 1/.test(text()) && /판 다 식었다/.test(root().querySelector('.cp-members').textContent), '고정: 목록');
+click('.cp-members .cp-ib'); await wait(20);
+// 답글
+click('.cp-ln', '늦었네'); await wait(20);
+click('.cp-mact button', '답글'); await wait(20);
+ok(/콜백에게 답글: 늦었네/.test(root().querySelector('.cp-rbar').textContent), '답글: 입력칸 위 표시');
+// 멘션
+const ta3 = root().querySelector('.cp-comp textarea');
+ta3.value = '@콜'; ta3.dispatchEvent(new window.Event('input')); await wait(10);
+ok(root().querySelector('.cp-sug .cp-item')?.textContent.includes('콜백'), '멘션: @ 치면 사람 고르기');
+click('.cp-sug .cp-item'); await wait(10);
+ok(ta3.value === '@콜백 ', '멘션: 고르면 이름 들어감');
+ta3.value += '그건 미안'; ta3.dispatchEvent(new window.Event('input'));
+click('.cp-send'); await wait(80);
+ok(/↪ 콜백/.test(root().querySelector('.cp-quote')?.textContent || '') && root().querySelector('.cp-mention')?.textContent === '@콜백', '답글·멘션: 인용과 강조로 표시');
+ok(!root().querySelector('.cp-rbar').textContent, '답글: 보낸 뒤 표시 사라짐');
+// 나: 사진·배너
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', '나'); await wait(20);
+ok(/프로필 사진/.test(text()) && /그림 올리기/.test(text()) && /배너 색/.test(text()), '나: 프로필 사진·배너 색');
+const urlIn = [...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('프로필 사진')).querySelector('input');
+urlIn.value = 'https://img.test/me.png'; urlIn.dispatchEvent(new window.Event('input'));
+click('.cp-btn', '저장'); await wait(60);
+ok(root().querySelector('.cp-meav .cp-avi')?.getAttribute('src') === 'https://img.test/me.png', '나: 사진 저장·표시');
+// 설정: 본편 기록
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', '설정'); await wait(20);
+ok(/본편 화면에 폰 기록/.test(text()) && [...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '웹·뉴스'), '설정: 본편 기록 켜짐·종류');
+click('.cp-chip', '웹·뉴스'); await wait(60);
+ok(![...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '웹·뉴스'), '설정: 기록 종류 끄기');
 teardown?.();
 console.log(`화면 점검 ${n}개 통과`);

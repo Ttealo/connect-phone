@@ -7,7 +7,7 @@
 const files = new Map();
 const chats = { chat1: { id: 'chat1', character_id: 'cb', name: '콜백과의 밤', metadata: {} } };
 const messages = { chat1: [{ id: 'u1', role: 'user', content: '접속' }, { id: 'a1', role: 'assistant', content: '어, 왔네.\n<state_update>\n시간: 2026년 3월 14일(토) 23:40\n장소: 내 방\n</state_update>\n<connect>\nDM 콜백: 늦었다\n상태 콜백: 방해금지 마감 중\n</connect>' }] };
-let toFront = null, backMsg = null;
+let toFront = null, backMsg = null, proc = null;
 const api = {
   log: console, userStorage: {
     exists: async (p, u) => files.has(`${u}|${p}`),
@@ -16,7 +16,7 @@ const api = {
     delete: async (p, u) => { files.delete(`${u}|${p}`); }, list: async () => [],
   },
   chats: { get: async (id) => chats[id] || null, getActive: async () => chats.chat1 },
-  chat: { getMessages: async (id) => structuredClone(messages[id] || []) },
+  chat: { getMessages: async (id) => structuredClone(messages[id] || []), updateMessage: async (id, mid, patch) => { const m = messages[id].find((x) => x.id === mid); if (m && typeof patch.content === 'string') m.content = patch.content; } },
   characters: { get: async (id) => ({ cb: { id: 'cb', name: '콜백', description: 'GM' } })[id] || null },
   personas: { get: async () => ({ id: 'p1', name: '하루' }), getActive: async () => ({ id: 'p1', name: '하루' }) },
   connections: { list: async () => [] },
@@ -31,7 +31,7 @@ const api = {
     if (/먼저 연락할지/.test(sys)) return { content: 'DM 콜백: 야 아직 안 자지\nDM 콜백: 내일 세션 시간 바뀜' };
     if (/댓글을 달았다/.test(sys)) return { content: '[댓글] 콜백: ㅇㅇ 고맙다' };
     return { content: '[+1] 콜백: 늦었네\n[+0] 콜백: 판 다 식었다' }; }, raw: async () => ({ content: '(답 없음)' }) },
-  registerInterceptor: () => () => {}, registerMessageContentProcessor: () => {},
+  registerInterceptor: () => () => {}, registerMessageContentProcessor: (h) => { proc = h; },
   onFrontendMessage: (h) => { backMsg = h; return () => {}; },
   sendToFrontend: (m) => setTimeout(() => toFront?.(m), 0), on: () => () => {},
 };
@@ -53,5 +53,17 @@ const ctx = {
 const { setup } = await import('../dist/frontend.js');
 setup(ctx);
 action();
+// 본편 채팅 흉내: 표시 처리기를 거친 모습(인용 줄 = 폰 기록)
+const story = document.createElement('div');
+story.style.cssText = 'position:fixed;left:500px;top:20px;width:440px;max-height:92vh;overflow:auto;background:#1e1f22;color:#dbdee1;border-radius:10px;padding:12px;font-size:14px;line-height:1.5';
+document.body.append(story);
+const esc = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+const md = (t) => t.split('\n').map((l) => (l.startsWith('> ') ? `<div style="border-left:3px solid #5865f2;padding-left:8px;color:#b5bac1;font-size:12.5px">${esc(l.slice(2).replace(/\s+$/, '').replace(/\\(.)/g, '$1'))}</div>` : `<div>${esc(l).replace(/^\*(.+)\*$/, '<i style="color:#949ba4">$1</i>') || '&nbsp;'}</div>`)).join('');
+setInterval(async () => {
+  const parts = [];
+  for (const m of messages.chat1) { const r = proc ? await proc({ origin: 'render', content: m.content }) : null; parts.push(`<div style="margin:8px 0"><b style="color:${m.role === 'user' ? '#3ba55c' : '#5865f2'}">${m.role === 'user' ? '하루' : '콜백'}</b>${md(r?.content ?? m.content)}</div>`); }
+  const html = `<b>본편 채팅(미리보기)</b>${parts.join('')}`;
+  if (story.innerHTML !== html) story.innerHTML = html;
+}, 700);
 setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent === '연결하기')?.click(), 300);
 </script>

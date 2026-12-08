@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   parseStoryTime, parseStoryTimeEx, parseSgBlock, fmtFull, fmtLabel, mkMin, parseBlock, foldChat, stripBlocks, cleanPhone, clockNow, logAdd, logSet,
   buildView, threadKey, parseReply, buildInjection, organizeTargets, parseNotes, blockSummary, cleanServer,
+  addLog, stripLog, renderLog, hasLog, cleanMe, cleanPerson, threadLines, buildReplyMessages,
 } from '../src/core.js';
 
 test('이야기 시각 읽기', () => {
@@ -230,4 +231,49 @@ test('웹: 줄 읽기·본편 뉴스·주입', async () => {
   assert.match(inj, /23:12 열어봄 「마감 버티는 법」\(blog\.kr\): 커피\n- 23:10 검색 "콜백 마감"/);
   assert.match(inj, /뉴스\(최근, 공개[^\n]*\n- 한빛일보: 게임사 화재 — 인명 피해 없음/);
   assert.match(inj, /뉴스 언론사: 제목 \| 요약/);
+});
+
+test('본편 기록 <cp_log>: 붙이기·이어 붙이기·지우기·화면 표시', () => {
+  let c = addLog('어, 왔네.\n<connect>\n시간: 23:40\n</connect>', ['📱 23:41 · DM 콜백 → 콜백: "늦었네"']);
+  c = addLog(c, ['📱 23:50 · SNS 새 글 2개 (망고)']);
+  assert.ok(hasLog(c));
+  assert.equal((c.match(/<cp_log>/g) || []).length, 1);
+  assert.equal(stripLog(c), '어, 왔네.\n<connect>\n시간: 23:40\n</connect>');
+  assert.equal(stripBlocks(c), '어, 왔네.');
+  const r = renderLog(stripBlocks(c) + c.slice(c.indexOf('\n\n<cp_log>')));
+  assert.match(r, /^어, 왔네\.\n\n> 📱 23:41/);
+  assert.match(r, /> 📱 23:50 · SNS 새 글 2개 \(망고\)$/);
+  // 오래된 줄은 밀려남
+  let many = '본문';
+  for (let i = 0; i < 15; i++) many = addLog(many, [`줄${i}`]);
+  assert.equal(stripLog(many), '본문');
+  assert.ok(!many.includes('줄2\n') && many.includes('줄14'));
+});
+
+test('프로필 사진: 주소·올린 그림만, 배너 색', () => {
+  assert.equal(cleanMe({ name: '하루', avatar: 'https://x.test/a.png', banner: '#112233' }).avatar, 'https://x.test/a.png');
+  assert.equal(cleanMe({ name: '하루', avatar: 'javascript:alert(1)' }).avatar, '');
+  assert.equal(cleanMe({ name: '하루', avatar: 'data:image/jpeg;base64,AAAA' }).avatar, 'data:image/jpeg;base64,AAAA');
+  assert.equal(cleanMe({ name: '하루', banner: 'red' }).banner, '');
+  assert.equal(cleanPerson({ name: '망고', avatar: '/api/v1/images/1' }).avatar, '/api/v1/images/1');
+});
+
+test('메신저: 답글·반응·고정이 보기·기록·답장 요청에 들어감, 반응 줄 읽기', () => {
+  const phone = cleanPhone({ ...basePhone(), marks: { m1: { pin: true, react: { '👍': ['c:cb'] } }, bad: { react: { '<b>': ['me'] } } } });
+  phone.msgs.push({ id: 'm2', thread: 'dm:c:cb', from: 'c:cb', text: '@하루 왜 이제 와', re: 'm1', after: 'a1', afterIdx: 1, seq: 2, at: mkMin(2026, 3, 14, 23, 46) });
+  const v = buildView(cleanPhone(phone), foldChat(chat()), '하루');
+  const dm = v.threads[threadKey.dm('c:cb')];
+  const m1 = dm.find((m) => m.id === 'm1');
+  assert.equal(m1.pin, true);
+  assert.deepEqual(m1.react, { '👍': ['c:cb'] });
+  assert.ok(!cleanPhone(phone).marks.bad);
+  const lines = threadLines(v, phone, dm);
+  assert.match(lines, /📌하루: 나 왔어 \[반응: 👍 콜백\]/);
+  assert.match(lines, /콜백: \(↪ 하루의 "나 왔어"에 답글\) @하루 왜 이제 와/);
+  const req = buildReplyMessages({ view: v, phone, key: 'dm:c:cb', cards: [], personaText: '', recentStory: '', clock: { known: false }, personaName: '하루' });
+  assert.match(req[0].content, /반응 이름: 👍/);
+  assert.match(req[0].content, /@이름/);
+  assert.match(req[1].content, /고정된 메시지\]\n- 하루: 나 왔어/);
+  const r = parseReply('반응 콜백: 😂\n[+1] 콜백: ㅋㅋ 알았어\n반응 아무개: 👍\n반응 콜백: abc', v, ['c:cb']);
+  assert.deepEqual(r.map((x) => [x.from, x.react || '', x.text]), [['c:cb', '😂', ''], ['c:cb', '', 'ㅋㅋ 알았어']]);
 });

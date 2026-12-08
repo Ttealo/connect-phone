@@ -141,7 +141,24 @@ export function parseSgBlock(body) {
   }
   return out;
 }
-export const stripBlocks = (t) => (typeof t === 'string' ? t.replace(BLOCK_RE, '').replace(/<connect>[\s\S]*$/i, '').replace(/<state_update>[\s\S]*?(?:<\/state_update>|$)/gi, '').replace(/\n{3,}/g, '\n\n').trimEnd() : '');
+// ── 본편 화면의 폰 기록 <cp_log>: 마지막 메시지 끝에 붙여 화면에만 보인다. 모델에 보낼 때는 인터셉터가 지운다 ──
+export const LOG_KINDS = ['msg', 'sns', 'comm', 'web', 'clock'];
+export const LOG_RE = /\n*<cp_log>([\s\S]*?)<\/cp_log>\s*/gi;
+export const hasLog = (t) => typeof t === 'string' && /<cp_log>/i.test(t);
+export const stripLog = (t) => (typeof t === 'string' ? t.replace(LOG_RE, '').replace(/\n*<cp_log>[\s\S]*$/i, '').trimEnd() : '');
+export const logLines = (t) => [...String(t || '').matchAll(LOG_RE)].flatMap((x) => x[1].split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+export function addLog(content, lines, max = 12) {
+  const all = [...logLines(content), ...lines.map((l) => String(l).replace(/[\r\n<>]+/g, ' ').trim()).filter(Boolean)].slice(-max);
+  return `${stripLog(content)}\n\n<cp_log>\n${all.join('\n')}\n</cp_log>`;
+}
+// 화면용: 기록 줄을 인용 상자로
+export function renderLog(content) {
+  const lines = logLines(content);
+  const body = stripLog(content);
+  if (!lines.length) return body;
+  return `${body}\n\n${lines.map((l) => `> ${l.replace(/([*_`~\\[\]#|])/g, '\\$1')}`).join('  \n')}`;
+}
+export const stripBlocks = (t) => (typeof t === 'string' ? stripLog(t).replace(BLOCK_RE, '').replace(/<connect>[\s\S]*$/i, '').replace(/<state_update>[\s\S]*?(?:<\/state_update>|$)/gi, '').replace(/\n{3,}/g, '\n\n').trimEnd() : '');
 
 const NAME = '[^:：\\n]{1,40}?';
 const LINE_RES = {
@@ -236,6 +253,10 @@ export function foldChat(messages) {
 }
 
 // ── 폰 파일 ──
+// 프로필 사진: 올린 그림(data URL, 작게 줄여서) · 웹 주소 · Lumiverse 주소(/api/v1/…)
+const IMG_RE = /^(data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s"'<>()]+|\/api\/v1\/[^\s"'<>()]+)$/;
+export const cleanImg = (v) => { const x = typeof v === 'string' ? v.trim() : ''; return x.length <= 400000 && IMG_RE.test(x) ? x : ''; };
+const hexOr = (v, d = '') => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
 export function cleanMe(me = {}, fallbackName = '') {
   const name = str(me.name || fallbackName || '나', 40);
   return {
@@ -247,6 +268,8 @@ export function cleanMe(me = {}, fallbackName = '') {
     statusMsg: str(me.statusMsg, 80),
     bio: str(me.bio, 600),
     color: /^#[0-9a-f]{6}$/i.test(me.color || '') ? me.color : colorOf(name),
+    avatar: cleanImg(me.avatar),
+    banner: hexOr(me.banner),
   };
 }
 export function cleanPerson(p = {}) {
@@ -266,6 +289,8 @@ export function cleanPerson(p = {}) {
     sns: p.sns !== false,
     handle: str(p.handle, 32).replace(/[^\w.가-힣-]/g, ''),
     bio: str(p.bio, 300),
+    avatar: cleanImg(p.avatar),
+    banner: hexOr(p.banner),
   };
 }
 export const ACTIVITY = ['안 함', '드물게', '가끔', '자주'];
@@ -284,6 +309,8 @@ export function cleanCfg(c = {}) {
     dm: r.dm !== false,                         // 선톡(먼저 연락)
     dmFreq: clampInt(r.dmFreq, 1, 3, 2),        // 1 드물게 · 2 가끔 · 3 자주
     dmGap: clampInt(r.dmGap, 15, 720, 60),      // 이야기 시간 몇 분마다 한 번 살펴봄
+    chatLog: r.chatLog !== false,               // 폰에서 한 일을 본편 화면(마지막 메시지 아래)에 기록
+    logKinds: Array.isArray(r.logKinds) ? LOG_KINDS.filter((k) => r.logKinds.includes(k)) : [...LOG_KINDS],
     hidden: [...new Set((Array.isArray(r.hidden) ? r.hidden : []).map((x) => str(x, 40).trim()).filter(Boolean))].slice(-100), // 숨긴 군중 이름
   };
 }
@@ -396,6 +423,7 @@ export function cleanPhone(raw, chatId = '') {
     id: str(m.id, 40) || rid('m'), thread: str(m.thread, 120), from: str(m.from, 80) || 'me', text: str(m.text, 4000),
     at: Number.isFinite(m.at) ? m.at : null, after: str(m.after, 80), afterIdx: Number.isFinite(m.afterIdx) ? m.afterIdx : -1,
     seq: Number.isFinite(m.seq) ? m.seq : 0, ts: Number.isFinite(m.ts) ? m.ts : 0,
+    ...(m.re ? { re: str(m.re, 120) } : {}),
   }));
   const seq = Math.max(Number(r.seq) || 0, ...msgs.map((m) => m.seq), ...(Array.isArray(r.sns?.posts) ? r.sns.posts.map((x) => Number(x?.seq) || 0) : []), ...(Array.isArray(r.comm?.posts) ? r.comm.posts.map((x) => Number(x?.seq) || 0) : []), ...['searches', 'pages', 'news'].flatMap((k) => (Array.isArray(r.web?.[k]) ? r.web[k].map((x) => Number(x?.seq) || 0) : [])), 0);
   return {
@@ -418,10 +446,33 @@ export function cleanPhone(raw, chatId = '') {
     web: cleanWeb(r.web),
     auto: cleanAuto(r.auto),
     sns: cleanSns(r.sns),
+    marks: cleanMarks(r.marks),
+    notifs: (Array.isArray(r.notifs) ? r.notifs : []).filter((n) => n && typeof n.text === 'string').map(cleanNotif).slice(-60),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
     seq,
   };
 }
+
+// 메시지 표시: 고정·반응(본편 메시지에도 붙일 수 있어 id로 따로 둔다)
+export const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👀'];
+export const okEmoji = (e) => typeof e === 'string' && /^\S{1,12}$/u.test(e) && !/[\w<>:"'`]/.test(e);
+export function cleanMarks(m) {
+  const out = {};
+  for (const [id, v] of Object.entries(m && typeof m === 'object' ? m : {}).slice(-800)) {
+    if (!v || typeof v !== 'object') continue;
+    const react = {};
+    for (const [e, who] of Object.entries(v.react || {})) {
+      const w = [...new Set((Array.isArray(who) ? who : []).map((x) => str(x, 80)).filter(Boolean))].slice(0, 30);
+      if (w.length && okEmoji(e)) react[e] = w;
+    }
+    const pin = v.pin === true;
+    if (pin || Object.keys(react).length) out[str(id, 120)] = { ...(pin ? { pin: true, pinTs: Number(v.pinTs) || 0 } : {}), react };
+  }
+  return out;
+}
+// 알림: 폰 안의 새 소식 모음. go = 누르면 갈 곳
+const cleanGo = (g) => { const r = g && typeof g === 'object' ? g : {}; return Object.fromEntries(['screen', 'thread', 'view', 'id', 'board'].map((k) => [k, str(r[k], 120)]).filter(([, v]) => v)); };
+export const cleanNotif = (n) => ({ id: str(n.id, 40) || rid('a'), kind: str(n.kind, 12), icon: str(n.icon, 8), title: str(n.title, 80), text: str(n.text, 200), who: str(n.who, 80), go: cleanGo(n.go), at: Number.isFinite(n.at) ? n.at : null, ts: Number(n.ts) || 0 });
 
 export const threadKey = { dm: (pid) => `dm:${pid}`, sms: (pid) => `sms:${pid}`, ch: (sid, cid) => `ch:${sid}:${cid}` };
 export function splitThread(key) {
@@ -534,6 +585,7 @@ export function buildView(phone, fold, personaName = '') {
   }
   for (const m of phone.msgs) items.push({ ...m, src: 'phone', pos: idxOf(m.after, m.afterIdx) * 1000 + 500 + m.seq / 1e6 });
   items.sort((a, b) => a.pos - b.pos);
+  for (const it of items) { const mk = phone.marks?.[it.id]; if (mk) { if (mk.pin) it.pin = true; if (Object.keys(mk.react || {}).length) it.react = mk.react; } }
   const threads = {};
   for (const it of items) (threads[it.thread] ||= []).push(it);
   // 상태: 본편이 적은 상태를 사람에 붙임
@@ -1066,11 +1118,17 @@ export function parseReply(text, view, partIds) {
   const pool = { people: Object.fromEntries(partIds.map((id) => [id, view.people[id]]).filter(([, p]) => p)) };
   for (const raw of String(text || '').replace(/```[a-z]*\n?|```/gi, '').split(/\r?\n/)) {
     if (/^\s*\(?\s*답\s*없음\s*\)?\s*$/.test(raw)) continue;
+    const rx = raw.match(/^\s*(?:\[[^\]]*\]\s*)?반응\s+([^:：\n]{1,40}?)\s*[:：]\s*(\S{1,12})\s*$/u);
+    if (rx) {
+      const p = findPerson(pool, rx[1].replace(/^\*+|\*+$/g, ''));
+      if (p && okEmoji(rx[2])) out.push({ from: p.id, react: rx[2], text: '', add: 0 });
+      continue;
+    }
     const m = raw.match(REPLY_RE);
     if (!m) {
       // 이름 없이 이어진 줄은 바로 앞 사람의 다음 메시지로
       const t = raw.trim();
-      if (t && out.length && !/^[[(<]/.test(t) && t.length < 600) out.push({ from: out[out.length - 1].from, text: t, add: 0 });
+      if (t && out.length && !out[out.length - 1].react && !/^[[(<]/.test(t) && t.length < 600) out.push({ from: out[out.length - 1].from, text: t, add: 0 });
       continue;
     }
     const p = findPerson(pool, m[2].replace(/^\*+|\*+$/g, ''));
@@ -1081,14 +1139,19 @@ export function parseReply(text, view, partIds) {
   return out.slice(0, 12);
 }
 
+export const reactText = (view, phone, react) => Object.entries(react || {}).map(([e, w]) => `${e} ${w.map((id) => nameOf(view, phone, id)).join('·')}`).join(', ');
 export function threadLines(view, phone, list, { limit = 40 } = {}) {
   const pick = list.slice(-limit);
+  const byId = new Map(list.map((m) => [m.id, m]));
   let day = '';
   const lines = [];
   for (const m of pick) {
     const d = dayKey(m.at);
     if (d && d !== day) { day = d; lines.push(`— ${fmtDay(m.at)} —`); }
-    lines.push(`${m.at != null ? `${fmtHM(m.at)} ` : ''}${nameOf(view, phone, m.from)}: ${cut(m.text, 600)}`);
+    const q = m.re ? byId.get(m.re) : null;
+    const quote = q ? `(↪ ${nameOf(view, phone, q.from)}의 "${cut(q.text, 40)}"에 답글) ` : '';
+    const rx = m.react ? ` [반응: ${reactText(view, phone, m.react)}]` : '';
+    lines.push(`${m.at != null ? `${fmtHM(m.at)} ` : ''}${m.pin ? '📌' : ''}${nameOf(view, phone, m.from)}: ${quote}${cut(m.text, 600)}${rx}`);
   }
   return lines.join('\n');
 }
@@ -1111,13 +1174,17 @@ export function buildReplyMessages({ view, phone, key, cards, personaText, recen
     '- 한 사람이 짧게 여러 번 나눠 보내도 된다(합쳐서 최대 8줄). 단체 채널이면 대화에 낄 만한 사람만 답한다.',
     '- 바빠서·자서·상황상 답하지 않는 게 자연스러우면 "(답 없음)" 한 줄만 쓴다.',
     '- 인물의 말투·성격·관계를 카드대로 지킨다. 본편에서 이 인물이 모르는 일은 모른다.',
+    '- 메시지 속 @이름은 그 사람을 부른 것이다. 불린 사람은 되도록 답한다. 인물도 @이름으로 다른 사람을 부를 수 있다.',
+    '- 말 대신(또는 말과 함께) 폰 주인의 마지막 메시지에 이모지 반응을 남길 수 있다: 반응 이름: 👍 (한 줄에 이모지 하나).',
   ].join('\n');
+  const pins = (view.threads[key] || []).filter((m) => m.pin);
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}${clock.place ? ` · 폰 주인 위치: ${clock.place}` : ''}`,
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
     `[폰 주인] ${phone.me.nick}${phone.me.statusMsg ? ` — 상태 메시지 "${phone.me.statusMsg}"` : ''}${phone.me.bio ? `\n소개: ${phone.me.bio}` : ''}${personaText ? `\n${personaText}` : ''}`,
     recentStory ? `[본편 최근 장면 — 참고용, 이 대화방의 인물이 그 장면에 없었으면 모른다]\n${recentStory}` : '',
     phone.memory.notes.length ? `[폰 기억 — 지난 폰 대화 정리]\n${phone.memory.notes.map((n) => `- ${n}`).join('\n')}` : '',
+    pins.length ? `[이 대화방에 고정된 메시지]\n${pins.slice(-5).map((m) => `- ${nameOf(view, phone, m.from)}: ${cut(m.text, 200)}`).join('\n')}` : '',
     `[이 대화방 「${title}」 최근 기록]\n${threadLines(view, phone, view.threads[key] || [], { limit: 40 }) || '(아직 없음)'}`,
   ].filter(Boolean).join('\n\n');
   return [

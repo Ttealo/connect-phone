@@ -141,7 +141,24 @@ export function parseSgBlock(body) {
   }
   return out;
 }
-export const stripBlocks = (t) => (typeof t === 'string' ? t.replace(BLOCK_RE, '').replace(/<connect>[\s\S]*$/i, '').replace(/<state_update>[\s\S]*?(?:<\/state_update>|$)/gi, '').replace(/\n{3,}/g, '\n\n').trimEnd() : '');
+// ── 본편 화면의 폰 기록 <cp_log>: 마지막 메시지 끝에 붙여 화면에만 보인다. 모델에 보낼 때는 인터셉터가 지운다 ──
+export const LOG_KINDS = ['msg', 'sns', 'comm', 'web', 'clock'];
+export const LOG_RE = /\n*<cp_log>([\s\S]*?)<\/cp_log>\s*/gi;
+export const hasLog = (t) => typeof t === 'string' && /<cp_log>/i.test(t);
+export const stripLog = (t) => (typeof t === 'string' ? t.replace(LOG_RE, '').replace(/\n*<cp_log>[\s\S]*$/i, '').trimEnd() : '');
+export const logLines = (t) => [...String(t || '').matchAll(LOG_RE)].flatMap((x) => x[1].split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+export function addLog(content, lines, max = 12) {
+  const all = [...logLines(content), ...lines.map((l) => String(l).replace(/[\r\n<>]+/g, ' ').trim()).filter(Boolean)].slice(-max);
+  return `${stripLog(content)}\n\n<cp_log>\n${all.join('\n')}\n</cp_log>`;
+}
+// 화면용: 기록 줄을 인용 상자로
+export function renderLog(content) {
+  const lines = logLines(content);
+  const body = stripLog(content);
+  if (!lines.length) return body;
+  return `${body}\n\n${lines.map((l) => `> ${l.replace(/([*_`~\\[\]#|])/g, '\\$1')}`).join('  \n')}`;
+}
+export const stripBlocks = (t) => (typeof t === 'string' ? stripLog(t).replace(BLOCK_RE, '').replace(/<connect>[\s\S]*$/i, '').replace(/<state_update>[\s\S]*?(?:<\/state_update>|$)/gi, '').replace(/\n{3,}/g, '\n\n').trimEnd() : '');
 
 const NAME = '[^:：\\n]{1,40}?';
 const LINE_RES = {
@@ -236,6 +253,10 @@ export function foldChat(messages) {
 }
 
 // ── 폰 파일 ──
+// 프로필 사진: 올린 그림(data URL, 작게 줄여서) · 웹 주소 · Lumiverse 주소(/api/v1/…)
+const IMG_RE = /^(data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s"'<>()]+|\/api\/v1\/[^\s"'<>()]+)$/;
+export const cleanImg = (v) => { const x = typeof v === 'string' ? v.trim() : ''; return x.length <= 400000 && IMG_RE.test(x) ? x : ''; };
+const hexOr = (v, d = '') => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
 export function cleanMe(me = {}, fallbackName = '') {
   const name = str(me.name || fallbackName || '나', 40);
   return {
@@ -247,6 +268,8 @@ export function cleanMe(me = {}, fallbackName = '') {
     statusMsg: str(me.statusMsg, 80),
     bio: str(me.bio, 600),
     color: /^#[0-9a-f]{6}$/i.test(me.color || '') ? me.color : colorOf(name),
+    avatar: cleanImg(me.avatar),
+    banner: hexOr(me.banner),
   };
 }
 export function cleanPerson(p = {}) {
@@ -266,6 +289,8 @@ export function cleanPerson(p = {}) {
     sns: p.sns !== false,
     handle: str(p.handle, 32).replace(/[^\w.가-힣-]/g, ''),
     bio: str(p.bio, 300),
+    avatar: cleanImg(p.avatar),
+    banner: hexOr(p.banner),
   };
 }
 export const ACTIVITY = ['안 함', '드물게', '가끔', '자주'];
@@ -284,6 +309,8 @@ export function cleanCfg(c = {}) {
     dm: r.dm !== false,                         // 선톡(먼저 연락)
     dmFreq: clampInt(r.dmFreq, 1, 3, 2),        // 1 드물게 · 2 가끔 · 3 자주
     dmGap: clampInt(r.dmGap, 15, 720, 60),      // 이야기 시간 몇 분마다 한 번 살펴봄
+    chatLog: r.chatLog !== false,               // 폰에서 한 일을 본편 화면(마지막 메시지 아래)에 기록
+    logKinds: Array.isArray(r.logKinds) ? LOG_KINDS.filter((k) => r.logKinds.includes(k)) : [...LOG_KINDS],
     hidden: [...new Set((Array.isArray(r.hidden) ? r.hidden : []).map((x) => str(x, 40).trim()).filter(Boolean))].slice(-100), // 숨긴 군중 이름
   };
 }
@@ -396,6 +423,7 @@ export function cleanPhone(raw, chatId = '') {
     id: str(m.id, 40) || rid('m'), thread: str(m.thread, 120), from: str(m.from, 80) || 'me', text: str(m.text, 4000),
     at: Number.isFinite(m.at) ? m.at : null, after: str(m.after, 80), afterIdx: Number.isFinite(m.afterIdx) ? m.afterIdx : -1,
     seq: Number.isFinite(m.seq) ? m.seq : 0, ts: Number.isFinite(m.ts) ? m.ts : 0,
+    ...(m.re ? { re: str(m.re, 120) } : {}),
   }));
   const seq = Math.max(Number(r.seq) || 0, ...msgs.map((m) => m.seq), ...(Array.isArray(r.sns?.posts) ? r.sns.posts.map((x) => Number(x?.seq) || 0) : []), ...(Array.isArray(r.comm?.posts) ? r.comm.posts.map((x) => Number(x?.seq) || 0) : []), ...['searches', 'pages', 'news'].flatMap((k) => (Array.isArray(r.web?.[k]) ? r.web[k].map((x) => Number(x?.seq) || 0) : [])), 0);
   return {
@@ -418,10 +446,33 @@ export function cleanPhone(raw, chatId = '') {
     web: cleanWeb(r.web),
     auto: cleanAuto(r.auto),
     sns: cleanSns(r.sns),
+    marks: cleanMarks(r.marks),
+    notifs: (Array.isArray(r.notifs) ? r.notifs : []).filter((n) => n && typeof n.text === 'string').map(cleanNotif).slice(-60),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
     seq,
   };
 }
+
+// 메시지 표시: 고정·반응(본편 메시지에도 붙일 수 있어 id로 따로 둔다)
+export const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👀'];
+export const okEmoji = (e) => typeof e === 'string' && /^\S{1,12}$/u.test(e) && !/[\w<>:"'`]/.test(e);
+export function cleanMarks(m) {
+  const out = {};
+  for (const [id, v] of Object.entries(m && typeof m === 'object' ? m : {}).slice(-800)) {
+    if (!v || typeof v !== 'object') continue;
+    const react = {};
+    for (const [e, who] of Object.entries(v.react || {})) {
+      const w = [...new Set((Array.isArray(who) ? who : []).map((x) => str(x, 80)).filter(Boolean))].slice(0, 30);
+      if (w.length && okEmoji(e)) react[e] = w;
+    }
+    const pin = v.pin === true;
+    if (pin || Object.keys(react).length) out[str(id, 120)] = { ...(pin ? { pin: true, pinTs: Number(v.pinTs) || 0 } : {}), react };
+  }
+  return out;
+}
+// 알림: 폰 안의 새 소식 모음. go = 누르면 갈 곳
+const cleanGo = (g) => { const r = g && typeof g === 'object' ? g : {}; return Object.fromEntries(['screen', 'thread', 'view', 'id', 'board'].map((k) => [k, str(r[k], 120)]).filter(([, v]) => v)); };
+export const cleanNotif = (n) => ({ id: str(n.id, 40) || rid('a'), kind: str(n.kind, 12), icon: str(n.icon, 8), title: str(n.title, 80), text: str(n.text, 200), who: str(n.who, 80), go: cleanGo(n.go), at: Number.isFinite(n.at) ? n.at : null, ts: Number(n.ts) || 0 });
 
 export const threadKey = { dm: (pid) => `dm:${pid}`, sms: (pid) => `sms:${pid}`, ch: (sid, cid) => `ch:${sid}:${cid}` };
 export function splitThread(key) {
@@ -534,6 +585,7 @@ export function buildView(phone, fold, personaName = '') {
   }
   for (const m of phone.msgs) items.push({ ...m, src: 'phone', pos: idxOf(m.after, m.afterIdx) * 1000 + 500 + m.seq / 1e6 });
   items.sort((a, b) => a.pos - b.pos);
+  for (const it of items) { const mk = phone.marks?.[it.id]; if (mk) { if (mk.pin) it.pin = true; if (Object.keys(mk.react || {}).length) it.react = mk.react; } }
   const threads = {};
   for (const it of items) (threads[it.thread] ||= []).push(it);
   // 상태: 본편이 적은 상태를 사람에 붙임
@@ -1066,11 +1118,17 @@ export function parseReply(text, view, partIds) {
   const pool = { people: Object.fromEntries(partIds.map((id) => [id, view.people[id]]).filter(([, p]) => p)) };
   for (const raw of String(text || '').replace(/```[a-z]*\n?|```/gi, '').split(/\r?\n/)) {
     if (/^\s*\(?\s*답\s*없음\s*\)?\s*$/.test(raw)) continue;
+    const rx = raw.match(/^\s*(?:\[[^\]]*\]\s*)?반응\s+([^:：\n]{1,40}?)\s*[:：]\s*(\S{1,12})\s*$/u);
+    if (rx) {
+      const p = findPerson(pool, rx[1].replace(/^\*+|\*+$/g, ''));
+      if (p && okEmoji(rx[2])) out.push({ from: p.id, react: rx[2], text: '', add: 0 });
+      continue;
+    }
     const m = raw.match(REPLY_RE);
     if (!m) {
       // 이름 없이 이어진 줄은 바로 앞 사람의 다음 메시지로
       const t = raw.trim();
-      if (t && out.length && !/^[[(<]/.test(t) && t.length < 600) out.push({ from: out[out.length - 1].from, text: t, add: 0 });
+      if (t && out.length && !out[out.length - 1].react && !/^[[(<]/.test(t) && t.length < 600) out.push({ from: out[out.length - 1].from, text: t, add: 0 });
       continue;
     }
     const p = findPerson(pool, m[2].replace(/^\*+|\*+$/g, ''));
@@ -1081,14 +1139,19 @@ export function parseReply(text, view, partIds) {
   return out.slice(0, 12);
 }
 
+export const reactText = (view, phone, react) => Object.entries(react || {}).map(([e, w]) => `${e} ${w.map((id) => nameOf(view, phone, id)).join('·')}`).join(', ');
 export function threadLines(view, phone, list, { limit = 40 } = {}) {
   const pick = list.slice(-limit);
+  const byId = new Map(list.map((m) => [m.id, m]));
   let day = '';
   const lines = [];
   for (const m of pick) {
     const d = dayKey(m.at);
     if (d && d !== day) { day = d; lines.push(`— ${fmtDay(m.at)} —`); }
-    lines.push(`${m.at != null ? `${fmtHM(m.at)} ` : ''}${nameOf(view, phone, m.from)}: ${cut(m.text, 600)}`);
+    const q = m.re ? byId.get(m.re) : null;
+    const quote = q ? `(↪ ${nameOf(view, phone, q.from)}의 "${cut(q.text, 40)}"에 답글) ` : '';
+    const rx = m.react ? ` [반응: ${reactText(view, phone, m.react)}]` : '';
+    lines.push(`${m.at != null ? `${fmtHM(m.at)} ` : ''}${m.pin ? '📌' : ''}${nameOf(view, phone, m.from)}: ${quote}${cut(m.text, 600)}${rx}`);
   }
   return lines.join('\n');
 }
@@ -1111,13 +1174,17 @@ export function buildReplyMessages({ view, phone, key, cards, personaText, recen
     '- 한 사람이 짧게 여러 번 나눠 보내도 된다(합쳐서 최대 8줄). 단체 채널이면 대화에 낄 만한 사람만 답한다.',
     '- 바빠서·자서·상황상 답하지 않는 게 자연스러우면 "(답 없음)" 한 줄만 쓴다.',
     '- 인물의 말투·성격·관계를 카드대로 지킨다. 본편에서 이 인물이 모르는 일은 모른다.',
+    '- 메시지 속 @이름은 그 사람을 부른 것이다. 불린 사람은 되도록 답한다. 인물도 @이름으로 다른 사람을 부를 수 있다.',
+    '- 말 대신(또는 말과 함께) 폰 주인의 마지막 메시지에 이모지 반응을 남길 수 있다: 반응 이름: 👍 (한 줄에 이모지 하나).',
   ].join('\n');
+  const pins = (view.threads[key] || []).filter((m) => m.pin);
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}${clock.place ? ` · 폰 주인 위치: ${clock.place}` : ''}`,
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
     `[폰 주인] ${phone.me.nick}${phone.me.statusMsg ? ` — 상태 메시지 "${phone.me.statusMsg}"` : ''}${phone.me.bio ? `\n소개: ${phone.me.bio}` : ''}${personaText ? `\n${personaText}` : ''}`,
     recentStory ? `[본편 최근 장면 — 참고용, 이 대화방의 인물이 그 장면에 없었으면 모른다]\n${recentStory}` : '',
     phone.memory.notes.length ? `[폰 기억 — 지난 폰 대화 정리]\n${phone.memory.notes.map((n) => `- ${n}`).join('\n')}` : '',
+    pins.length ? `[이 대화방에 고정된 메시지]\n${pins.slice(-5).map((m) => `- ${nameOf(view, phone, m.from)}: ${cut(m.text, 200)}`).join('\n')}` : '',
     `[이 대화방 「${title}」 최근 기록]\n${threadLines(view, phone, view.threads[key] || [], { limit: 40 }) || '(아직 없음)'}`,
   ].filter(Boolean).join('\n\n');
   return [
@@ -1508,6 +1575,28 @@ const CSS = `
 .cp-item .cp-sub{font-size:12px;color:var(--mut);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:400}
 .cp-cat{font-size:11px;font-weight:700;color:var(--mut);text-transform:uppercase;padding:14px 12px 4px;letter-spacing:.3px}
 .cp-av{flex:0 0 auto;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;position:relative}
+.cp-avi{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;background:inherit}
+.cp-srow{display:flex;gap:8px}.cp-srow .cp-search:first-child{flex:1;min-width:0}
+.cp-root .cp-bell{position:relative;flex:0 0 auto;justify-content:center;font-size:17px;padding:9px 14px}
+.cp-nbadge{position:absolute;top:-4px;right:-4px;background:#f23f43;color:#fff;font-size:11px;font-weight:800;border-radius:9px;min-width:18px;height:18px;line-height:18px;text-align:center;padding:0 4px}
+.cp-nic{width:34px;height:34px;flex:0 0 auto;border-radius:50%;background:#e9ebf3;display:flex;align-items:center;justify-content:center;font-size:18px}
+.cp-quote{display:block;max-width:100%;text-align:left;font-size:12px;color:var(--mut)!important;border-left:3px solid #4e5058!important;padding:1px 7px!important;margin:2px 0 3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:none!important}
+.cp-quote b{color:#c4c9ce;font-weight:600}
+.cp-mention{background:#5865f240;color:#c9cdfb;border-radius:3px;padding:0 2px;font-weight:600}
+.cp-ln{cursor:pointer;border-radius:4px}
+.cp-ln.cp-ment{background:#faa61a1f;box-shadow:inset 2px 0 #faa61a;padding-left:6px}
+.cp-ln.cp-flash{background:#5865f240;transition:background .3s}
+.cp-pinmark{font-size:11px}
+.cp-reacts{display:flex;flex-wrap:wrap;gap:4px;margin:3px 0 1px}
+.cp-rx{display:inline-flex!important;gap:4px;align-items:center;background:#2b2d31!important;border:1px solid #3f4147!important;border-radius:8px!important;padding:1px 7px!important;font-size:12px;color:#dbdee1!important}
+.cp-rx.cp-on{background:#5865f233!important;border-color:#5865f2!important}
+.cp-mact{display:flex;flex-wrap:wrap;gap:4px;padding:5px;margin:3px 0;background:#111214;border-radius:8px}
+.cp-mact button{background:#2b2d31!important;color:#dbdee1!important;border-radius:6px!important;padding:3px 8px!important;font-size:12px}
+.cp-mact .cp-rxb{font-size:15px;padding:2px 6px!important}
+.cp-rbar:empty,.cp-sug:empty{display:none}
+.cp-rbar{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut);padding:4px 10px 0;background:var(--bg)}
+.cp-sug{display:flex;flex-direction:column;background:var(--bg2);max-height:170px;overflow:auto;border-top:1px solid #1f2023}
+.cp-sug .cp-item{padding:5px 10px}
 .cp-av .cp-st{position:absolute;right:-2px;bottom:-2px;border-radius:50%;border:3px solid var(--bg2)}
 .cp-vc{padding:2px 10px 4px 34px;display:flex;flex-direction:column;gap:3px}
 .cp-vc .cp-row{font-size:12px;color:var(--mut)}
@@ -1549,11 +1638,34 @@ const CSS = `
 .cp-dbtn.cp-p{background:#5865f2;color:#fff;border-color:#5865f2}
 `;
 
-function avatar(name, color, size = 36, status) {
+function avatar(name, color, size = 36, status, img) {
   const a = el('div', { class: 'cp-av', style: `width:${size}px;height:${size}px;background:${color || colorOf(name)};font-size:${Math.round(size * 0.42)}px` }, [String(name || '?').trim().slice(0, 1)]);
+  if (img) { const im = el('img', { class: 'cp-avi', src: img, alt: '' }); im.addEventListener('error', () => im.remove()); a.append(im); }
   if (status) a.append(el('span', { class: 'cp-st', style: `width:${Math.round(size * 0.42)}px;height:${Math.round(size * 0.42)}px;background:${STATUS_COLOR[status] || STATUS_COLOR.오프라인}` }));
   return a;
 }
+
+// 올린 그림 → 가운데를 정사각형으로 잘라 작게(폰 파일에 들어가므로)
+const shrinkImg = (file, size = 192) => new Promise((resolve, reject) => {
+  const fr = new FileReader();
+  fr.onerror = () => reject(new Error('그림을 읽지 못했습니다.'));
+  fr.onload = () => {
+    const im = new Image();
+    im.onerror = () => reject(new Error('그림을 열지 못했습니다.'));
+    im.onload = () => {
+      const m = Math.min(im.width, im.height);
+      const cv = document.createElement('canvas');
+      cv.width = size; cv.height = size;
+      cv.getContext('2d').drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, size, size);
+      resolve(cv.toDataURL('image/jpeg', 0.85));
+    };
+    im.src = fr.result;
+  };
+  fr.readAsDataURL(file);
+});
+const EMO = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const cutT = (t, n) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n)}…` : x; };
+const richText = (t) => String(t).split(/(@[^\s@,.!?…:;]{1,20})/).filter(Boolean).map((x) => (x.length > 1 && x.startsWith('@') ? el('span', { class: 'cp-mention', text: x }) : x));
 
 export function setup(ctx) {
   // ── 백엔드 요청 ──
@@ -1583,7 +1695,7 @@ export function setup(ctx) {
     chatId: '', d: null, error: '', loading: false,
     screen: lsGet('screen', 'home'), server: lsGet('server', 'dm'), thread: '', members: false, sns: { view: 'feed', id: '' }, cm: { view: 'list', board: '', id: '' }, wb: { view: 'home', id: '' },
     edit: null, // 편집 중인 폼 {kind:'server'|'person', ...}
-    drafts: {}, seen: lsGet('seen', {}),
+    drafts: {}, seen: lsGet('seen', {}), replyTo: {}, pins: false,
   };
   const save = () => { lsSet('screen', S.screen === 'chat' ? 'msg' : S.screen); lsSet('server', S.server); };
   const hist = [];
@@ -1607,7 +1719,7 @@ export function setup(ctx) {
     if (!id) { S.d = null; render(); drawer.render(); return; }
     S.loading = true;
     try {
-      const before = S.d?.connected && S.d.chatId === id ? new Set(Object.values(S.d.threads).flat().map((m) => m.id)) : null;
+      const before = S.d?.connected && S.d.chatId === id ? new Set((S.d.notifs || []).map((x) => x.id)) : null;
       S.d = (await ask('state', { chatId: id, create }));
       if (before && S.d?.connected) notifyNew(before);
       S.error = '';
@@ -1616,20 +1728,32 @@ export function setup(ctx) {
     render();
     drawer.render();
   }
-  // 폰에 새로 온 메시지(답장·선톡) → 화면 위 알림. 지금 그 대화방을 보고 있으면 띄우지 않는다.
+  // 새 소식(답장·선톡·SNS·커뮤니티·뉴스) → 화면 위 배너. 지금 그 화면을 보고 있으면 띄우지 않는다.
   let bannerTimer = null;
+  const onTarget = (g = {}) => {
+    if (g.screen === 'chat') return S.screen === 'chat' && S.thread === g.thread;
+    if (g.screen === 'sns') return S.screen === 'sns' && (g.view !== 'post' || S.sns?.id === g.id);
+    if (g.screen === 'board') return S.screen === 'board' && S.cm?.board === g.board && (g.view !== 'post' || S.cm?.id === g.id);
+    return S.screen === g.screen;
+  };
   function notifyNew(before) {
-    for (const [k, list] of Object.entries(S.d.threads)) {
-      const m = list.filter((x) => !before.has(x.id) && x.from !== 'me' && x.src === 'phone').pop();
-      if (!m) continue;
-      if (win?.visible() && S.screen === 'chat' && S.thread === k) continue;
-      const p = S.d.people[m.from];
-      S.banner = { thread: k, name: p?.nick || p?.name || '?', color: p?.color, text: m.text };
-      clearTimeout(bannerTimer);
-      bannerTimer = setTimeout(() => { S.banner = null; render(); }, 6000);
-      break;
-    }
+    const n = (S.d.notifs || []).find((x) => !before.has(x.id));
+    if (!n || (win?.visible() && onTarget(n.go))) return;
+    S.banner = n;
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => { S.banner = null; render(); }, 6000);
   }
+  // 알림 누르면 그 자리로
+  const openGo = (g = {}) => {
+    if (g.screen === 'chat' && g.thread) return go('chat', { thread: g.thread });
+    if (g.screen === 'sns') return go('sns', { sns: { view: g.view || 'feed', id: g.id || '' } });
+    if (g.screen === 'board') return go('board', { cm: { view: g.view || 'list', board: g.board || '', id: g.id || '' } });
+    if (g.screen === 'web') return go('web', { wb: { view: g.view || 'home', id: g.id || '' } });
+    return go(g.screen || 'home');
+  };
+  const notiSeen = () => S.seen[S.chatId]?.noti || 0;
+  const notiUnread = () => (S.d?.notifs || []).filter((x) => x.ts > notiSeen()).length;
+  const markNoti = () => { const t = S.d?.notifs?.[0]?.ts || 0; if (t && t !== notiSeen()) { S.seen[S.chatId] = { ...(S.seen[S.chatId] || {}), noti: t }; lsSet('seen', S.seen); } };
   let refreshTimer = null;
   const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), 250); };
   const act = async (fn) => {
@@ -1652,6 +1776,14 @@ export function setup(ctx) {
   const unreadWhere = (pred) => Object.keys(S.d?.threads || {}).filter(pred).reduce((a, k) => a + unread(k), 0);
 
   const person = (id) => (id === 'me' ? { name: S.d.me.nick, nick: S.d.me.nick, color: S.d.me.color } : S.d.people[id] || { name: '?', nick: '?' });
+  // 프로필 사진: 직접 넣은 것 → 채팅 캐릭터면 Lumiverse 아바타 → 없으면 글자
+  const charAv = (cid) => (cid ? `/api/v1/characters/${encodeURIComponent(cid)}/avatar` : '');
+  const imgOf = (id) => {
+    if (id === 'me') return S.d?.me?.avatar || '';
+    const p = S.d?.people?.[id];
+    return p?.avatar || charAv(p?.characterId);
+  };
+  const av = (id, size, status) => { const p = person(id); return avatar(p.nick || p.name, p.color, size, status, imgOf(id)); };
   const statusOf = (id) => (id === 'me' ? S.d.me.status : S.d.statuses?.[id]?.status || '온라인');
   const titleOf = (key) => {
     const t = splitThread(key);
@@ -1727,7 +1859,7 @@ export function setup(ctx) {
     }
     chatParts = null;
     applyTheme();
-    root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people', 'sns', 'set', 'board', 'web'].includes(S.screen));
+    root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people', 'sns', 'set', 'board', 'web', 'noti'].includes(S.screen));
     root.replaceChildren(statusBar(), screenEl(), el('div', { class: 'cp-homebar' }, [
       el('button', { type: 'button', title: '메신저', 'aria-label': '메신저', html: NAV.recent, onclick: () => S.d?.connected && go('msg') }),
       el('button', { type: 'button', title: '홈', 'aria-label': '홈', html: NAV.home, onclick: () => go('home') }),
@@ -1756,7 +1888,7 @@ export function setup(ctx) {
     const box = el('div', { class: 'cp-screen' });
     if (S.banner && S.d?.connected) {
       const b = S.banner;
-      box.append(el('button', { class: 'cp-banner-n', type: 'button', onclick: () => { S.banner = null; openThread(b.thread); } }, [avatar(b.name, b.color, 32), el('div', { class: 'cp-grow' }, [el('b', { text: b.name }), el('div', { class: 'cp-sub', text: b.text })])]));
+      box.append(el('button', { class: 'cp-banner-n', type: 'button', onclick: () => { S.banner = null; markNoti(); openGo(b.go); } }, [b.who && S.d.people[b.who] ? av(b.who, 32) : el('div', { class: 'cp-nic', text: b.icon || '🔔' }), el('div', { class: 'cp-grow' }, [el('b', { text: b.title }), el('div', { class: 'cp-sub', text: b.text })])]));
     }
     if (S.error) box.append(el('div', { class: 'cp-err', text: S.error }));
     if (!S.chatId) { box.append(el('div', { class: 'cp-center' }, [el('div', { text: '📵', style: 'font-size:40px' }), el('div', { text: '채팅을 열면 그 채팅의 폰이 켜져요.' })])); return box; }
@@ -1770,7 +1902,7 @@ export function setup(ctx) {
       ]));
       return box;
     }
-    const f = { home, msg: messenger, chat: chatScreen, sms: smsScreen, me: meScreen, clock: clockScreen, people: peopleScreen, sns: snsScreen, set: setScreen, board: commScreen, web: webScreen }[S.screen] || home;
+    const f = { home, msg: messenger, chat: chatScreen, sms: smsScreen, me: meScreen, clock: clockScreen, people: peopleScreen, sns: snsScreen, set: setScreen, board: commScreen, web: webScreen, noti: notiScreen }[S.screen] || home;
     box.append(f());
     return box;
   }
@@ -1808,9 +1940,12 @@ export function setup(ctx) {
           el('span', {}, [el('i', { style: 'background:#f2457a' }), `사람 ${Object.keys(S.d.people).length}`]),
         ]),
       ]),
-      el('button', { class: 'cp-search', type: 'button', title: '나', onclick: () => go('me') }, [
-        avatar(S.d.me.nick, S.d.me.color, 28, S.d.me.status),
-        el('span', { class: 'cp-grow', text: S.d.me.statusMsg ? `💬 ${S.d.me.statusMsg}` : `${S.d.me.nick} · ${S.d.me.status || '온라인'}` }),
+      el('div', { class: 'cp-srow' }, [
+        el('button', { class: 'cp-search', type: 'button', title: '나', onclick: () => go('me') }, [
+          avatar(S.d.me.nick, S.d.me.color, 28, S.d.me.status, imgOf('me')),
+          el('span', { class: 'cp-grow', text: S.d.me.statusMsg ? `💬 ${S.d.me.statusMsg}` : `${S.d.me.nick} · ${S.d.me.status || '온라인'}` }),
+        ]),
+        el('button', { class: 'cp-search cp-bell', type: 'button', title: '알림', onclick: () => go('noti') }, [el('span', { text: '🔔' }), notiUnread() ? el('span', { class: 'cp-nbadge', text: String(notiUnread()) }) : null]),
       ]),
       el('div', { class: 'cp-grid' }, APPS.filter((a) => !DOCK.includes(a.id)).map(appBtn)),
       el('div', { class: 'cp-dots' }, [el('i', { class: 'cp-on' }), el('i')]),
@@ -1827,7 +1962,7 @@ export function setup(ctx) {
     S.seen[S.chatId] = { ...(S.seen[S.chatId] || {}), sns: n };
     lsSet('seen', S.seen);
   };
-  const snsWho = (id) => (id === 'me' ? { name: S.d.me.nick, color: S.d.me.color, handle: S.d.me.handle || S.d.me.nick } : S.d.people[id] ? { name: S.d.people[id].nick || S.d.people[id].name, color: S.d.people[id].color, handle: S.d.people[id].nick || S.d.people[id].name } : { name: String(id).replace(/^x:/, ''), color: colorOf(id), handle: String(id).replace(/^x:/, '') });
+  const snsWho = (id) => (id === 'me' ? { name: S.d.me.nick, color: S.d.me.color, handle: S.d.me.handle || S.d.me.nick, img: imgOf('me'), banner: S.d.me.banner } : S.d.people[id] ? { name: S.d.people[id].nick || S.d.people[id].name, color: S.d.people[id].color, handle: S.d.people[id].handle || S.d.people[id].nick || S.d.people[id].name, img: imgOf(id), banner: S.d.people[id].banner } : { name: String(id).replace(/^x:/, ''), color: colorOf(id), handle: String(id).replace(/^x:/, ''), img: '' });
   const ago = (at) => {
     const now = S.d.clock?.min;
     if (at == null || now == null) return '';
@@ -1850,7 +1985,7 @@ export function setup(ctx) {
     const like = () => act(() => ask('snsLike', { chatId: S.chatId, postId: p.id }));
     return el('div', { class: 'cp-post' }, [
       el('div', { class: 'cp-ph' }, [
-        el('button', { type: 'button', title: w.name, onclick: () => snsGo('profile', p.from) }, [avatar(w.name, w.color, 36)]),
+        el('button', { type: 'button', title: w.name, onclick: () => snsGo('profile', p.from) }, [avatar(w.name, w.color, 36, null, w.img)]),
         el('div', { class: 'cp-grow' }, [
           el('b', { text: w.name }), p.src === 'story' ? el('span', { class: 'cp-tag', text: '본편' }) : null,
           el('div', { class: 'cp-mut', text: [`@${w.handle.replace(/\s+/g, '')}`, ago(p.at)].filter(Boolean).join(' · ') }),
@@ -1890,7 +2025,7 @@ export function setup(ctx) {
       return el('div', { class: 'cp-sns' }, [
         head('새 글', [el('button', { class: 'cp-btn', type: 'button', text: '올리기', onclick: post })]),
         el('div', { class: 'cp-feed' }, [
-          el('div', { class: 'cp-ph' }, [avatar(S.d.me.nick, S.d.me.color, 36), el('b', { text: S.d.me.nick })]),
+          el('div', { class: 'cp-ph' }, [avatar(S.d.me.nick, S.d.me.color, 36, null, imgOf('me')), el('b', { text: S.d.me.nick })]),
           ta, ph,
           el('div', { class: 'cp-mut', text: '올리면 이 폰의 사람들이 좋아요·댓글을 달고(모델 1회), 본편에도 최근 글로 들어가요.' }),
         ]),
@@ -1920,7 +2055,7 @@ export function setup(ctx) {
             el('button', { class: 'cp-link', type: 'button', text: '숨기기', onclick: () => act(() => ask('hideCrowd', { chatId: S.chatId, name: k.name })) })])),
           cfg.hidden.length ? el('div', { class: 'cp-mut' }, [`숨긴 계정: `, ...cfg.hidden.map((n) => el('button', { class: 'cp-link', type: 'button', text: `${n} ✕ `, title: '다시 보이기', onclick: () => act(() => ask('hideCrowd', { chatId: S.chatId, name: n, unhide: true })) }))]) : null,
           el('b', { text: `피드에 나오는 사람 (${cast.filter((x) => x.sns !== false && x.activity > 0).length}/${cast.length})` }),
-          ...cast.map((x) => el('div', { class: 'cp-ph' }, [avatar(x.nick || x.name, x.color, 28), el('div', { class: 'cp-grow' }, [el('span', { text: x.nick || x.name }), el('span', { class: `cp-tier ${x.tier}`, text: x.tier === 'main' ? '주연' : '조연' }), el('div', { class: 'cp-mut', text: x.sns === false ? 'SNS 안 함' : `활동: ${ACTIVITY[x.activity]}` })])])),
+          ...cast.map((x) => el('div', { class: 'cp-ph' }, [avatar(x.nick || x.name, x.color, 28, null, imgOf(x.id)), el('div', { class: 'cp-grow' }, [el('span', { text: x.nick || x.name }), el('span', { class: `cp-tier ${x.tier}`, text: x.tier === 'main' ? '주연' : '조연' }), el('div', { class: 'cp-mut', text: x.sns === false ? 'SNS 안 함' : `활동: ${ACTIVITY[x.activity]}` })])])),
           el('button', { class: 'cp-btn cp-sec', type: 'button', text: '사람 관리(활동량·조연 추가)', onclick: () => go('people') }),
         ]),
       ]);
@@ -1935,7 +2070,7 @@ export function setup(ctx) {
         head('글'),
         el('div', { class: 'cp-feed' }, [
           postCard(p, { full: true }),
-          ...p.comments.map((k) => { const w = snsWho(k.from); return el('div', { class: 'cp-cmt' }, [avatar(w.name, w.color, 28), el('div', { class: 'cp-grow' }, [el('b', { text: w.name, style: 'font-size:13px' }), el('span', { class: 'cp-mut', text: ` ${ago(k.at)}` }), el('div', { class: 'cp-ln', text: k.text })]), k.from === 'me' ? el('button', { class: 'cp-ib', type: 'button', title: '댓글 지우기', text: '✕', onclick: () => act(() => ask('snsDelete', { chatId: S.chatId, postId: p.id, commentId: k.id })) }) : null]); }),
+          ...p.comments.map((k) => { const w = snsWho(k.from); return el('div', { class: 'cp-cmt' }, [avatar(w.name, w.color, 28, null, w.img), el('div', { class: 'cp-grow' }, [el('b', { text: w.name, style: 'font-size:13px' }), el('span', { class: 'cp-mut', text: ` ${ago(k.at)}` }), el('div', { class: 'cp-ln', text: k.text })]), k.from === 'me' ? el('button', { class: 'cp-ib', type: 'button', title: '댓글 지우기', text: '✕', onclick: () => act(() => ask('snsDelete', { chatId: S.chatId, postId: p.id, commentId: k.id })) }) : null]); }),
           snsBusy(p.id) ? el('div', { class: 'cp-sbusy', text: '답글이 달리는 중…' }) : null,
         ]),
         el('div', { class: 'cp-comp', style: 'background:#fff;border-top:1px solid #e7e9f0' }, [ta, el('button', { class: 'cp-send', type: 'button', title: '댓글', html: I.send, onclick: send })]),
@@ -1950,8 +2085,8 @@ export function setup(ctx) {
         v.view === 'me' ? head('SNS', [el('button', { class: 'cp-ib', type: 'button', title: '새 글 불러오기', html: I.redo, onclick: () => ask('snsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); }) })]) : head(w.name),
         v.view === 'me' ? tabs : null,
         el('div', { class: 'cp-feed' }, [
-          el('div', { class: 'cp-prof' }, [el('div', { class: 'cp-banner' }), el('div', { class: 'cp-pin' }, [
-            avatar(w.name, w.color, 64),
+          el('div', { class: 'cp-prof' }, [el('div', { class: 'cp-banner', style: w.banner ? `background:${w.banner}` : undefined }), el('div', { class: 'cp-pin' }, [
+            avatar(w.name, w.color, 64, null, w.img),
             el('b', { text: w.name, style: 'font-size:17px' }),
             el('div', { class: 'cp-mut', text: `@${w.handle.replace(/\s+/g, '')}` }),
             bio ? el('div', { class: 'cp-ptext', style: 'font-size:13px', text: bio }) : null,
@@ -2246,6 +2381,50 @@ export function setup(ctx) {
   }
 
   // ── 설정(테마) ──
+  function notiScreen() {
+    const list = S.d.notifs || [];
+    const seen = notiSeen();
+    queueMicrotask(markNoti);
+    const sc = el('div', { class: 'cp-scroll' });
+    for (const n of list) sc.append(el('button', { class: `cp-item${n.ts > seen ? ' cp-unread' : ''}`, type: 'button', onclick: () => openGo(n.go) }, [
+      n.who && S.d.people[n.who] ? av(n.who, 34) : el('div', { class: 'cp-nic', text: n.icon || '🔔' }),
+      el('div', { class: 'cp-grow' }, [el('div', {}, [el('b', { text: n.title }), el('span', { class: 'cp-tm', text: n.at != null ? fmtHM(n.at) : '' })]), el('div', { class: 'cp-sub', text: n.text })]),
+    ]));
+    if (!list.length) sc.append(el('div', { class: 'cp-center cp-mut', text: '새 소식이 오면 여기 모여요. 답장·선톡·SNS 반응·게시판 새 글·뉴스.' }));
+    return el('div', { class: 'cp-list' }, [
+      el('div', { class: 'cp-lh' }, [el('span', { class: 'cp-grow', text: '알림' }), list.length ? el('button', { class: 'cp-link', type: 'button', text: '모두 지우기', onclick: () => act(() => ask('clearNotifs', { chatId: S.chatId })) }) : null]),
+      sc,
+    ]);
+  }
+  // 프로필 사진·배너 고르기(나·사람 고치기에서 같이 씀)
+  const imgField = (obj, name, color, fallback = '') => {
+    const box = el('div', { class: 'cp-f' });
+    const draw = () => {
+      const url = el('input', { value: obj.avatar && !obj.avatar.startsWith('data:') ? obj.avatar : '', placeholder: obj.avatar?.startsWith('data:') ? '올린 그림을 쓰는 중' : '그림 주소(https://…)', oninput: (e) => { obj.avatar = e.target.value.trim(); } });
+      const file = el('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: async (e) => { const f = e.target.files?.[0]; if (!f) return; try { obj.avatar = await shrinkImg(f); draw(); } catch (er) { S.error = er.message; render(); } } });
+      box.replaceChildren('프로필 사진', el('div', { class: 'cp-row', style: 'align-items:center' }, [
+        avatar(name, color, 48, null, obj.avatar || fallback),
+        el('div', { class: 'cp-grow cp-col', style: 'gap:5px' }, [url, el('div', { class: 'cp-row' }, [
+          el('button', { class: 'cp-btn cp-sec', type: 'button', text: '그림 올리기', onclick: () => file.click() }),
+          obj.avatar ? el('button', { class: 'cp-link', type: 'button', text: fallback ? '캐릭터 아바타로' : '지우기', onclick: () => { obj.avatar = ''; draw(); } }) : null,
+          file,
+        ])]),
+      ]));
+    };
+    draw();
+    return box;
+  };
+  const bannerField = (obj) => {
+    const box = el('div', { class: 'cp-f' });
+    const draw = () => box.replaceChildren('배너 색', el('div', { class: 'cp-chips', style: 'align-items:center' }, [
+      el('button', { class: `cp-chip${obj.banner ? '' : ' cp-on'}`, type: 'button', text: '기본', onclick: () => { obj.banner = ''; draw(); } }),
+      ...PALETTE.map((c) => el('button', { type: 'button', title: c, style: `width:24px;height:24px;border-radius:50%;background:${c};outline:${obj.banner === c ? '3px solid #fff' : 'none'}`, onclick: () => { obj.banner = c; draw(); } })),
+      el('input', { type: 'color', value: obj.banner || '#5865f2', title: '직접 고르기', style: 'width:30px;height:24px;padding:0;border:0;background:none', onchange: (e) => { obj.banner = e.target.value; draw(); } }),
+    ]));
+    draw();
+    return box;
+  };
+
   function setScreen() {
     const t = S.d.theme;
     const cfgChips = (opts, cur, key) => el('div', { class: 'cp-chips' }, opts.map(([val, name]) => el('button', { class: `cp-chip${cur === val ? ' cp-on' : ''}`, type: 'button', text: name, onclick: () => act(() => ask('saveCfg', { chatId: S.chatId, cfg: { [key]: val } })) })));
@@ -2281,6 +2460,13 @@ export function setup(ctx) {
       ]) : null,
       el('div', { class: 'cp-mut', text: '본편 응답이 끝나거나 시간을 굴렸을 때, 그만큼 시간이 흘렀으면 누가 먼저 연락할지 모델이 정해요(모델 1회). 활동량 "안 함"인 사람은 연락하지 않고, 본편 장면에 같이 있는 사람도 연락하지 않아요.' }),
       el('button', { class: 'cp-btn cp-sec', type: 'button', text: '지금 누가 연락할지 보기', onclick: () => act(async () => { await ask('nudge', { chatId: S.chatId }); }) }),
+      el('b', { text: '본편 화면에 폰 기록', style: 'margin-top:10px' }),
+      cfgChips([[false, '끄기'], [true, '켜기']], S.d.cfg.chatLog, 'chatLog'),
+      S.d.cfg.chatLog ? el('div', { class: 'cp-chips' }, [['msg', '메시지'], ['sns', 'SNS'], ['comm', '커뮤니티'], ['web', '웹·뉴스'], ['clock', '시간']].map(([k, name]) => {
+        const on = (S.d.cfg.logKinds || []).includes(k);
+        return el('button', { class: `cp-chip${on ? ' cp-on' : ''}`, type: 'button', text: name, onclick: () => act(() => ask('saveCfg', { chatId: S.chatId, cfg: { logKinds: on ? S.d.cfg.logKinds.filter((x) => x !== k) : [...S.d.cfg.logKinds, k] } })) });
+      })) : null,
+      el('div', { class: 'cp-mut', text: '답장이 오거나 새로고침·검색을 하면 본편 채팅의 마지막 메시지 아래에 📱 한 줄이 붙어요. 화면에만 보이고 모델에는 보내지 않아요(폰 내용은 따로 들어가요). 그 메시지를 다시 생성하면 기록은 이전 스와이프에 남아요.' }),
     ])]);
   }
 
@@ -2331,7 +2517,7 @@ export function setup(ctx) {
       for (const c of voices) {
         const inside = S.d.voice?.[`${s.id}:${c.id}`] || [];
         sc.append(el('div', { class: 'cp-item', style: 'cursor:default' }, [el('span', { text: '🔊', style: 'width:18px;text-align:center' }), el('span', { class: 'cp-grow', text: c.name }), inside.length ? el('span', { class: 'cp-mut', text: `${inside.length}명` }) : null]));
-        if (inside.length) sc.append(el('div', { class: 'cp-vc' }, inside.map((id) => el('div', { class: 'cp-row' }, [avatar(person(id).nick, person(id).color, 20), el('span', { text: person(id).nick })]))));
+        if (inside.length) sc.append(el('div', { class: 'cp-vc' }, inside.map((id) => el('div', { class: 'cp-row' }, [av(id, 20), el('span', { text: person(id).nick })]))));
       }
       sc.append(el('div', { class: 'cp-cat', text: `멤버 — ${s.members.length}` }));
       for (const id of s.members) sc.append(memberRow(id));
@@ -2346,7 +2532,7 @@ export function setup(ctx) {
     const last = list[list.length - 1];
     const n = unread(k);
     return el('button', { class: `cp-item${n ? ' cp-unread' : ''}`, type: 'button', onclick: () => openThread(k) }, [
-      avatar(p.nick || p.name, p.color, 34, statusOf(t.person)),
+      av(t.person, 34, statusOf(t.person)),
       el('div', { class: 'cp-grow' }, [el('div', { text: p.nick || p.name }), el('div', { class: 'cp-sub', text: last ? `${last.from === 'me' ? '나: ' : ''}${last.text}` : S.d.statuses?.[t.person]?.msg || '대화 시작하기' })]),
       n ? el('span', { class: 'cp-badge', style: 'position:static;border:0', text: String(n) }) : null,
     ]);
@@ -2354,7 +2540,7 @@ export function setup(ctx) {
   function memberRow(id) {
     const p = person(id);
     const st = S.d.statuses?.[id];
-    return el('div', { class: 'cp-item', style: 'cursor:default' }, [avatar(p.nick, p.color, 30, statusOf(id)), el('div', { class: 'cp-grow' }, [el('div', { text: p.nick, style: `color:${p.color}` }), st?.msg ? el('div', { class: 'cp-sub', text: st.msg }) : null])]);
+    return el('div', { class: 'cp-item', style: 'cursor:default' }, [av(id, 30, statusOf(id)), el('div', { class: 'cp-grow' }, [el('div', { text: p.nick, style: `color:${p.color}` }), st?.msg ? el('div', { class: 'cp-sub', text: st.msg }) : null])]);
   }
   function serverForm() {
     const e = S.edit;
@@ -2391,22 +2577,39 @@ export function setup(ctx) {
     const msgs = el('div', { class: 'cp-msgs' });
     const typing = el('div', { class: 'cp-typing' });
     const ta = el('textarea', { rows: 1, placeholder: `${titleOf(key)}에 메시지 보내기`, value: S.drafts[key] || '' });
+    const rbar = el('div', { class: 'cp-rbar' });
+    const sug = el('div', { class: 'cp-sug' });
     const sendNow = async () => {
       const text = ta.value.trim();
       if (!text) return;
-      ta.value = ''; S.drafts[key] = '';
-      try { S.d = await ask('send', { chatId: S.chatId, thread: key, text }); S.error = ''; scheduleReply(key); } catch (e) { S.error = e.message; ta.value = text; }
+      const re = S.replyTo[key] || '';
+      ta.value = ''; S.drafts[key] = ''; S.replyTo[key] = ''; sug.replaceChildren();
+      try { S.d = await ask('send', { chatId: S.chatId, thread: key, text, re }); S.error = ''; scheduleReply(key); } catch (e) { S.error = e.message; ta.value = text; S.replyTo[key] = re; }
       render();
     };
-    ta.addEventListener('input', () => { S.drafts[key] = ta.value; ta.style.height = 'auto'; ta.style.height = `${Math.min(120, ta.scrollHeight)}px`; });
+    // @ 멘션: 이 방 사람 고르기
+    const cands = () => (t.kind === 'ch' ? S.d.servers.find((x) => x.id === t.server)?.members || [] : [t.person]).filter((id) => S.d.people[id]);
+    const suggest = () => {
+      const m = ta.value.slice(0, ta.selectionStart ?? ta.value.length).match(/@([^\s@]{0,20})$/);
+      if (!m) { sug.replaceChildren(); return; }
+      const q = m[1];
+      const list = cands().filter((id) => { const p = person(id); return !q || (p.nick || '').includes(q) || (p.name || '').includes(q); }).slice(0, 6);
+      sug.replaceChildren(...list.map((id) => el('button', { class: 'cp-item', type: 'button', onclick: () => {
+        const pos = ta.selectionStart ?? ta.value.length;
+        const head = ta.value.slice(0, pos).replace(/@([^\s@]{0,20})$/, `@${person(id).nick || person(id).name} `);
+        ta.value = head + ta.value.slice(pos); S.drafts[key] = ta.value; sug.replaceChildren(); ta.focus();
+        try { ta.selectionStart = ta.selectionEnd = head.length; } catch {}
+      } }, [av(id, 22), el('span', { text: person(id).nick || person(id).name })])));
+    };
+    ta.addEventListener('input', () => { S.drafts[key] = ta.value; ta.style.height = 'auto'; ta.style.height = `${Math.min(120, ta.scrollHeight)}px`; suggest(); });
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !narrow()) { e.preventDefault(); sendNow(); } });
     const comp = el('div', { class: 'cp-comp' }, [
       el('button', { class: 'cp-ib', type: 'button', title: '답장 받기(다시)', html: I.redo, onclick: () => scheduleReply(key, 0) }),
       ta,
       el('button', { class: 'cp-send', type: 'button', title: '보내기', html: I.send, onclick: sendNow }),
     ]);
-    const box = el('div', { class: 'cp-chat' }, [head, msgs, typing, comp]);
-    chatParts = { key, box, head, msgs, typing, stick: true };
+    const box = el('div', { class: 'cp-chat' }, [head, msgs, typing, sug, rbar, comp]);
+    chatParts = { key, box, head, msgs, typing, rbar, ta, stick: true, actFor: '' };
     msgs.addEventListener('scroll', () => { chatParts.stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 60; });
     queueMicrotask(() => updateChat(true));
     return box;
@@ -2417,15 +2620,28 @@ export function setup(ctx) {
     const key = P.key;
     const t = splitThread(key);
     const back = () => { if (hist.length) { goBack(); return; } S.thread = ''; go(t.kind === 'sms' ? 'sms' : 'msg', t.kind === 'ch' ? { server: t.server } : t.kind === 'dm' ? { server: 'dm' } : {}); };
-    const right = t.kind === 'ch' ? el('button', { class: 'cp-ib', type: 'button', title: '멤버', html: I.people, onclick: () => { S.members = !S.members; updateChat(); } }) : null;
+    const list = S.d.threads[key] || [];
+    const pinned = list.filter((m) => m.pin);
+    const right = t.kind === 'ch' ? el('button', { class: 'cp-ib', type: 'button', title: '멤버', html: I.people, onclick: () => { S.members = !S.members; S.pins = false; updateChat(); } }) : null;
+    const pinBtn = pinned.length ? el('button', { class: 'cp-ib', type: 'button', title: '고정된 메시지', text: `📌${pinned.length}`, onclick: () => { S.pins = !S.pins; S.members = false; updateChat(); } }) : null;
     const sub = t.kind !== 'ch' ? S.d.statuses?.[t.person]?.msg || statusOf(t.person) : S.d.servers.find((s) => s.id === t.server)?.name || '';
     P.head.replaceChildren(...[
       el('button', { class: 'cp-ib', type: 'button', title: '뒤로', html: I.back, onclick: back }),
-      t.kind !== 'ch' ? avatar(person(t.person).nick, person(t.person).color, 28, statusOf(t.person)) : null,
+      t.kind !== 'ch' ? av(t.person, 28, statusOf(t.person)) : null,
       el('div', { class: 'cp-grow' }, [el('b', { text: titleOf(key) }), el('div', { class: 'cp-mut', text: sub })]),
+      pinBtn,
       right,
     ].filter(Boolean));
-    const list = S.d.threads[key] || [];
+    const byId = new Map(list.map((m) => [m.id, m]));
+    const nm = (id) => person(id).nick || person(id).name;
+    const meRe = new RegExp(`@(${[S.d.me.nick, S.d.personaName].filter(Boolean).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
+    const jump = (id) => { const n = P.msgs.querySelector(`[data-id="${id}"]`); if (n) { n.scrollIntoView?.({ block: 'center' }); n.classList.add('cp-flash'); setTimeout(() => n.classList.remove('cp-flash'), 1200); } };
+    const actsBar = (m) => el('div', { class: 'cp-mact' }, [
+      ...EMO.map((e) => el('button', { type: 'button', class: 'cp-rxb', text: e, title: `반응 ${e}`, onclick: (ev) => { ev.stopPropagation(); P.actFor = ''; act(() => ask('react', { chatId: S.chatId, messageId: m.id, emoji: e })); } })),
+      el('button', { type: 'button', text: '↪ 답글', onclick: (ev) => { ev.stopPropagation(); P.actFor = ''; S.replyTo[key] = m.id; updateChat(); P.ta.focus(); } }),
+      el('button', { type: 'button', text: m.pin ? '📌 고정 풀기' : '📌 고정', onclick: (ev) => { ev.stopPropagation(); P.actFor = ''; act(() => ask('pin', { chatId: S.chatId, messageId: m.id })); } }),
+      m.src === 'phone' ? el('button', { type: 'button', text: '지우기', style: 'color:#f23f43', onclick: async (ev) => { ev.stopPropagation(); P.actFor = ''; if (await confirmBox('이 메시지를 지울까요?')) act(() => ask('deleteMessage', { chatId: S.chatId, messageId: m.id })); else updateChat(); } }) : null,
+    ]);
     const frag = [];
     let day = '';
     let prev = null;
@@ -2433,17 +2649,27 @@ export function setup(ctx) {
     for (const m of list) {
       const d = dayKey(m.at);
       if (d && d !== day) { day = d; frag.push(el('div', { class: 'cp-day', text: fmtDay(m.at) })); prev = null; }
-      const line = el('div', { class: 'cp-ln', text: m.text });
-      if (m.src === 'phone') line.addEventListener('contextmenu', (e) => { e.preventDefault(); msgMenu(e, m); });
+      const q = m.re ? byId.get(m.re) : null;
+      const line = el('div', { class: `cp-ln${m.pin ? ' cp-pinned' : ''}${m.from !== 'me' && meRe.test(m.text) ? ' cp-ment' : ''}`, 'data-id': m.id }, [
+        q ? el('button', { class: 'cp-quote', type: 'button', onclick: (ev) => { ev.stopPropagation(); jump(q.id); } }, [el('b', { text: `↪ ${nm(q.from)} ` }), cutT(q.text, 60)]) : null,
+        el('span', { class: 'cp-lt' }, richText(m.text)),
+        m.pin ? el('span', { class: 'cp-pinmark', title: '고정됨', text: ' 📌' }) : null,
+        m.react ? el('div', { class: 'cp-reacts' }, Object.entries(m.react).map(([e, w]) => el('button', { class: `cp-rx${w.includes('me') ? ' cp-on' : ''}`, type: 'button', title: w.map(nm).join(', '), onclick: (ev) => { ev.stopPropagation(); act(() => ask('react', { chatId: S.chatId, messageId: m.id, emoji: e })); } }, [e, el('span', { text: String(w.length) })]))) : null,
+      ]);
+      // 메시지를 누르면(또는 길게/오른쪽 클릭) 반응·답글·고정 메뉴
+      const toggleAct = () => { P.actFor = P.actFor === m.id ? '' : m.id; updateChat(); };
+      line.addEventListener('click', toggleAct);
+      line.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleAct(); });
+      const nodes = P.actFor === m.id ? [line, actsBar(m)] : [line];
       if (prev && prev.from === m.from && prev.src === m.src && (m.at == null || prev.at == null || m.at - prev.at < 7)) {
-        prev.body.append(line);
+        prev.body.append(...nodes);
       } else {
         const p = person(m.from);
         const body = el('div', { class: 'cp-body' }, [
           el('div', {}, [el('span', { class: 'cp-nm', style: `color:${p.color || '#fff'}`, text: p.nick || p.name }), el('span', { class: 'cp-tm', text: m.at != null ? fmtHM(m.at) : '' }), m.src === 'story' ? el('span', { class: 'cp-tag', title: '본편 응답에서 온 메시지', text: '본편' }) : null]),
-          line,
+          ...nodes,
         ]);
-        frag.push(el('div', { class: 'cp-g' }, [avatar(p.nick || p.name, p.color, 36), body]));
+        frag.push(el('div', { class: 'cp-g' }, [av(m.from, 36), body]));
         prev = { from: m.from, src: m.src, at: m.at, body };
       }
     }
@@ -2453,17 +2679,18 @@ export function setup(ctx) {
     P.typing.textContent = typingNow ? `${who} 님이 입력 중…` : '';
     const old = P.box.querySelector('.cp-members');
     if (old) old.remove();
+    // 답글 쓰는 중 표시
+    const rt = S.replyTo[key] ? byId.get(S.replyTo[key]) : null;
+    P.rbar.replaceChildren(...(rt ? [el('span', { class: 'cp-grow', text: `↪ ${nm(rt.from)}에게 답글: ${cutT(rt.text, 40)}` }), el('button', { class: 'cp-ib', type: 'button', title: '답글 취소', text: '✕', onclick: () => { S.replyTo[key] = ''; updateChat(); } })] : []));
+    if (S.pins && pinned.length) {
+      P.box.append(el('div', { class: 'cp-members' }, [el('div', { class: 'cp-lh' }, [el('span', { class: 'cp-grow', text: `📌 고정된 메시지 — ${pinned.length}` }), el('button', { class: 'cp-ib', type: 'button', text: '✕', onclick: () => { S.pins = false; updateChat(); } })]), el('div', { class: 'cp-scroll' }, pinned.slice().reverse().map((m) => el('button', { class: 'cp-item', type: 'button', onclick: () => { S.pins = false; updateChat(); jump(m.id); } }, [av(m.from, 28), el('div', { class: 'cp-grow' }, [el('div', { class: 'cp-nm', style: `color:${person(m.from).color || '#fff'};font-size:13px`, text: nm(m.from) }), el('div', { class: 'cp-sub', text: m.text })])])))]));
+    }
     if (S.members && t.kind === 'ch') {
       const s = S.d.servers.find((x) => x.id === t.server);
       P.box.append(el('div', { class: 'cp-members' }, [el('div', { class: 'cp-lh' }, [el('span', { class: 'cp-grow', text: `멤버 — ${(s?.members.length || 0) + 1}` }), el('button', { class: 'cp-ib', type: 'button', text: '✕', onclick: () => { S.members = false; updateChat(); } })]), el('div', { class: 'cp-scroll' }, [memberRow('me'), ...(s?.members || []).map(memberRow)])]));
     }
     if (first || P.stick) P.msgs.scrollTop = P.msgs.scrollHeight;
     markSeen(key);
-  }
-  async function msgMenu(e, m) {
-    let pick = null;
-    try { pick = (await ctx.ui.showContextMenu?.({ position: { x: e.clientX, y: e.clientY }, items: [{ key: 'del', label: '이 메시지 지우기', danger: true }] }))?.selectedKey; } catch {}
-    if (pick === 'del' || (!ctx.ui.showContextMenu && (await confirmBox('이 메시지를 지울까요?')))) act(() => ask('deleteMessage', { chatId: S.chatId, messageId: m.id }));
   }
 
   // ── 문자 ──
@@ -2490,8 +2717,8 @@ export function setup(ctx) {
     const bio = el('textarea', { rows: 3, value: me.bio || '', placeholder: '다른 사람이 프로필에서 보는 소개', oninput: (e) => { me.bio = e.target.value; } });
     return el('div', { class: 'cp-scroll' }, [el('div', { class: 'cp-pad cp-col' }, [
       el('div', { class: 'cp-card' }, [
-        el('div', { class: 'cp-banner', style: `background:${S.d.me.color}` }),
-        el('div', { class: 'cp-meav cp-av', style: `width:76px;height:76px;background:${S.d.me.color};font-size:32px` }, [S.d.me.nick.slice(0, 1)]),
+        el('div', { class: 'cp-banner', style: `background:${S.d.me.banner || S.d.me.color}` }),
+        (() => { const a = avatar(S.d.me.nick, S.d.me.color, 76, null, imgOf('me')); a.classList.add('cp-meav'); a.style.fontSize = '32px'; return a; })(),
         el('div', { class: 'cp-pad' }, [el('div', { style: 'font-size:18px;font-weight:700', text: S.d.me.nick }), el('div', { class: 'cp-mut', text: `${S.d.me.handle ? `@${S.d.me.handle} · ` : ''}페르소나 ${S.d.personaName}` })]),
       ]),
       S.d.personaMismatch ? el('div', { class: 'cp-err' }, [`지금 선택된 페르소나는 「${S.d.personaMismatch}」예요. `, el('button', { class: 'cp-link', type: 'button', text: '이 폰의 주인으로 바꾸기', onclick: () => act(() => ask('adoptPersona', { chatId: S.chatId })) })]) : null,
@@ -2501,6 +2728,8 @@ export function setup(ctx) {
       f('상태 메시지', inp('statusMsg', '예: 마감 중… 건들지 마')),
       f('소개', bio),
       el('div', { class: 'cp-f' }, ['색', colors]),
+      imgField(me, me.nick, me.color),
+      bannerField(me),
       el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(() => ask('saveMe', { chatId: S.chatId, me })) }),
     ])]);
   }
@@ -2559,8 +2788,10 @@ export function setup(ctx) {
         el('label', { class: 'cp-row', style: 'font-size:13px' }, [snsBox, 'SNS 계정 있음']),
         el('label', { class: 'cp-f' }, ['SNS 핸들(@ 없이)', inp('handle', 'mango_cat')]),
         el('label', { class: 'cp-f' }, ['SNS 소개', area('bio', '프로필에 보이는 한 줄', 2)]),
+        imgField(e, e.nick || e.name || '?', S.d.people[e.id]?.color, charAv(S.d.people[e.id]?.characterId)),
+        bannerField(e),
         el('div', { class: 'cp-row' }, [
-          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note, activity: e.activity, sns: e.sns !== false, handle: e.handle, bio: e.bio } }); S.edit = null; return r; }) }),
+          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note, activity: e.activity, sns: e.sns !== false, handle: e.handle, bio: e.bio, avatar: e.avatar || '', banner: e.banner || '' } }); S.edit = null; return r; }) }),
           el('button', { class: 'cp-btn cp-sec', type: 'button', text: '취소', onclick: () => { S.edit = null; render(); } }),
           e.id && !main && !e.id.startsWith('x:') ? el('button', { class: 'cp-btn cp-danger', type: 'button', text: '삭제', onclick: async () => { if (await confirmBox(`「${e.name}」을(를) 지울까요? 주고받은 메시지는 남아요.`)) act(async () => { const r = await ask('deletePerson', { chatId: S.chatId, personId: e.id }); S.edit = null; return r; }); } }) : null,
         ]),
@@ -2572,13 +2803,13 @@ export function setup(ctx) {
         el('div', { class: 'cp-mut', text: '주연 = 채팅 캐릭터 · 조연 = 직접 넣은 인물(카드 없이 메모로) · 군중 = SNS에 저절로 나타났다 사라지는 계정' }),
       ]));
       const row = (id, p) => el('div', { class: 'cp-item' }, [
-        avatar(p.nick || p.name, p.color, 32, statusOf(id)),
+        av(id, 32, statusOf(id)),
         el('div', { class: 'cp-grow' }, [
           el('div', {}, [p.nick !== p.name ? `${p.nick} (${p.name})` : p.name, p.auto ? null : el('span', { class: `cp-tier ${p.tier}`, text: `${p.tier === 'main' ? '주연' : '조연'} · ${ACTIVITY[p.activity ?? 2]}` })]),
           p.note ? el('div', { class: 'cp-sub', text: p.note }) : null,
         ]),
         el('button', { class: 'cp-link', type: 'button', text: 'DM', onclick: () => openThread(threadKey.dm(id)) }),
-        el('button', { class: 'cp-link', type: 'button', text: p.auto ? '조연으로' : '고치기', onclick: () => { S.edit = { kind: 'person', id, name: p.name, nick: p.nick, note: p.note, activity: p.activity ?? 2, sns: p.sns !== false, handle: p.handle, bio: p.bio }; render(); } }),
+        el('button', { class: 'cp-link', type: 'button', text: p.auto ? '조연으로' : '고치기', onclick: () => { S.edit = { kind: 'person', id, name: p.name, nick: p.nick, note: p.note, activity: p.activity ?? 2, sns: p.sns !== false, handle: p.handle, bio: p.bio, avatar: p.avatar || '', banner: p.banner || '' }; render(); } }),
       ]);
       const groups = [['주연 — 채팅 캐릭터', (id, p) => id.startsWith('c:')], ['조연·NPC', (id, p) => !id.startsWith('c:') && !p.auto], ['본편에서 나온 사람', (id, p) => p.auto]];
       for (const [label, pred] of groups) {
