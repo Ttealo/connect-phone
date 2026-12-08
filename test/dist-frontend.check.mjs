@@ -192,7 +192,7 @@ cti.value = '잠이 안 옴'; cti.dispatchEvent(new window.Event('input'));
 click('.cp-btn', '등록'); await wait(700);
 ok(/잠이 안 옴/.test(text()) && /나도 그럼/.test(text()), '커뮤니티: 내 글 등록·댓글 반응');
 // 웹
-replies.push('[뉴스 -20] 한빛일보: 폭설 예보 | 출근길 주의', '[결과] 콜백 - 인디 개발자 | indiedb.kr | 1인 개발 게임\n[결과] 마감 버티는 법 | blog.kr | 커피', '[페이지] 콜백 - 인디 개발자 | indiedb.kr\n## 소개\n1인 개발자.\n- 대표작: 새벽 세 시\n[사진: 작업실]');
+replies.push('[뉴스 -20] 한빛일보: 폭설 예보 | 출근길 주의', '[결과] 콜백 - 인디 개발자 | indiedb.kr | 1인 개발 게임\n[결과] 마감 버티는 법 | blog.kr | 커피', '[페이지] 콜백 - 인디 개발자 | indiedb.kr\n## 소개\n1인 개발자.\n- 대표작: 새벽 세 시\n[사진: 작업실]\n| 구분 | 비고 |\n|---|---|\n| **콜백** | *인디* |');
 click('.cp-homebar button', '홈'); await wait(20);
 click('.cp-app', '웹'); await wait(30);
 ok(/뉴스 불러오기/.test(text()) && root().querySelector('.cp-wbar input'), '웹: 포털·검색창');
@@ -204,6 +204,7 @@ wi.value = '콜백'; click('.cp-wgo'); await wait(700);
 ok(/"콜백"/.test(text()) && /indiedb\.kr/.test(text()) && /마감 버티는 법/.test(text()), '웹: 검색 결과');
 click('.cp-wr', '콜백 - 인디 개발자'); await wait(700);
 ok(root().querySelector('.cp-wbody h4')?.textContent === '소개' && root().querySelector('.cp-wli') && /🖼 작업실/.test(text()), '웹: 페이지 본문(소제목·목록·사진)');
+ok(root().querySelectorAll('.cp-wtab .cp-wtr').length === 2 && !/\*|\|---/.test(root().querySelector('.cp-wbody').textContent), '웹: 표·강조 표시');
 click('.cp-sh button', '즐겨찾기'); await wait(60);
 ok(root().querySelector('.cp-wstar.cp-on'), '웹: 즐겨찾기');
 click('.cp-homebar button', '뒤로'); await wait(20);

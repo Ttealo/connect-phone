@@ -750,7 +750,8 @@ export function buildCommView(phone, fold, view, personaName = '') {
     const id = `s:${c.msgId}:${c.line}`;
     out.push({ id, board: b.id, from, shown: c.shown || commShown(b, view, phone, from, ''), title: c.title, text: c.text, ...cleanCMeta(phone.comm.meta[id] || {}), at: c.at, src: 'story', pos: c.idx * 1000 + c.line });
   }
-  for (const q of phone.comm.posts) out.push({ ...q, src: 'phone', pos: idxOf(q.after, q.afterIdx) * 1000 + 500 + q.seq / 1e6 });
+  const anonFix = (b, x) => (b?.anon && ANON_WORDS.includes(x.shown) ? { ...x, shown: '익명' } : x);
+  for (const q of phone.comm.posts) { const b = phone.comm.boards.find((x) => x.id === q.board); out.push({ ...anonFix(b, q), comments: q.comments.map((k) => anonFix(b, k)), src: 'phone', pos: idxOf(q.after, q.afterIdx) * 1000 + 500 + q.seq / 1e6 }); }
   out.sort((a, b) => (a.at != null && b.at != null && a.at !== b.at ? b.at - a.at : b.pos - a.pos));
   return out;
 }
@@ -794,7 +795,7 @@ export function parseCommReactions(text) {
 }
 // 글쓴이 이름 정하기(저장할 표시 이름). 닉네임 게시판에서 사람의 닉은 처음 쓴 것을 기억한다.
 export function commName(board, view, phone, from, shown) {
-  if (board.anon) return shown && !/^익명\d*$/.test(shown) && from === 'crowd' ? shown : '익명';
+  if (board.anon) return shown && !/^익명\d*$/.test(shown) && !ANON_WORDS.includes(shown) && from === 'crowd' ? shown : '익명';
   if (from === 'me') return board.myNick || phone.me.nick;
   if (from !== 'crowd' && !from.startsWith('x:')) { if (!board.nicks[from] && shown) board.nicks[from] = shown.slice(0, 30); return board.nicks[from] || nameOf(view, phone, from); }
   return shown || (from.startsWith('x:') ? from.slice(2) : 'ㅇㅇ');
@@ -954,6 +955,7 @@ const webPublic = (view, phone, sns) => {
 };
 const WEB_RULES = [
   '- 이 이야기 세계 안의 인터넷이다. 실존 사이트 이름을 써도 되고, 이 세계에 있을 만한 사이트를 만들어도 된다.',
+  '- 폰 주인·주변 인물의 이름을 도시·언론사·회사 이름으로 쓰지 않는다. 비밀 조직·비공개 시설·기밀 사건은 그 세계에 공개된 것이 아니면 나오지 않는다(나와도 소문·음모론 수준).',
   '- 인물에 관한 정보는 그 세계에 공개되어 있을 만한 것만(SNS·기사·공식 소개·남들의 언급). 카드의 비밀·속마음·폰 주인만 아는 일은 나오지 않는다. 대부분의 사람은 검색해도 거의 안 나온다.',
 ];
 export function buildSearchMessages({ view, phone, cards, recentStory, clock, personaName, q, sns }) {
@@ -1004,7 +1006,8 @@ export function buildNewsMessages({ view, phone, recentStory, clock, personaName
   const sys = [
     `너는 ${phone.me.nick}(${personaName || phone.me.name})의 폰 포털의 뉴스 헤드라인을 채운다. 새 헤드라인 5~8개.`,
     webWorldLine(phone),
-    '사회·연예·IT·경제·스포츠·날씨·지역 등을 섞는다. 본편에서 일어난 일이 세상에 알려질 만하면(사건·공연·출시 등) 넣을 수 있다. 사적인 일은 넣지 않는다.',
+    '사회·연예·IT·경제·스포츠·날씨·지역 등을 섞는다. 본편에서 일어난 일이 세상에 알려질 만하면(사건·공연·출시 등) 넣을 수 있다. 사적인 일·내부 사정은 넣지 않는다.',
+    ...WEB_RULES,
     '',
     '출력 형식 — 이 줄들만:',
     '[뉴스 -분] 언론사: 제목 | 요약 한 문장      (-분 = 몇 분 전 기사인지 0~600)',
@@ -1187,7 +1190,7 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
     '',
     ...(fold.storyGroup ? [
       '기록 — 시간·장소는 스토리그룹 상태 블록(<state_update>)의 시간·장소 줄을 커넥트폰도 함께 읽는다(시계는 하나). 그 줄의 시간은 위 "지금"(폰에서 흐른 시간 포함)에서 이어서, "2026년 3월 14일(토) 23:40"처럼 시:분까지 적는다.',
-      '이번 응답에서 폰으로 메시지가 오갔거나 상태가 바뀌었을 때만, 응답 맨 끝에 아래 블록을 따로 붙인다(화면에서는 숨겨진다). 없으면 붙이지 않는다:',
+      '이번 응답에서 폰으로 메시지가 오갔거나, SNS·커뮤니티에 글이나 뉴스가 올라왔거나, 상태가 바뀌었을 때만, 응답 맨 끝에 아래 블록을 따로 붙인다(화면에서는 숨겨진다). 없으면 붙이지 않는다:',
       '<connect>',
       `DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문 | 뉴스 언론사: 제목 | 요약   (한 줄에 하나)`,
       '상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름   (바뀌었을 때만)',
@@ -1476,6 +1479,9 @@ const CSS = `
 .cp-wbody{display:flex;flex-direction:column;gap:7px;font-size:14px;line-height:1.55;word-break:break-word}
 .cp-wbody p{margin:0}.cp-wbody h4{margin:6px 0 0;font-size:15px}
 .cp-wli{padding-left:14px;position:relative}.cp-wli::before{content:'•';position:absolute;left:3px;color:var(--acc)}
+.cp-wtab{display:flex;flex-direction:column;border:1px solid #e3e6ee;border-radius:8px;overflow:hidden;font-size:12.5px}
+.cp-wtr{display:flex}.cp-wtr+.cp-wtr{border-top:1px solid #eef0f4}.cp-wtr.h{background:#f1f3f8;font-weight:700}
+.cp-wtr span{flex:1;padding:5px 7px;min-width:0;word-break:break-word}
 .cp-wph{background:#eef0f6;border-radius:10px;padding:10px;color:#4b5068;font-size:12.5px}
 .cp-root .cp-sh .cp-wstar.cp-on{color:#f5b301!important}
 .cp-qbody{background:#fff;border-radius:14px;padding:14px;box-shadow:0 2px 10px #1b1f3a12;display:flex;flex-direction:column;gap:10px}
@@ -2095,13 +2101,28 @@ export function setup(ctx) {
     starO: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>',
   };
   // 본문 줄 → 화면(## 소제목, - 목록, [사진: …])
-  const webBody = (text) => el('div', { class: 'cp-wbody' }, String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
-    let m;
-    if ((m = l.match(/^#{1,4}\s*(.+)$/))) return el('h4', { text: m[1] });
-    if ((m = l.match(/^[[(（]\s*(?:사진|이미지|짤)\s*[:：]\s*(.+?)[\])）]$/))) return el('div', { class: 'cp-wph', text: `🖼 ${m[1]}` });
-    if ((m = l.match(/^[-*•]\s+(.+)$/))) return el('div', { class: 'cp-wli', text: m[1] });
-    return el('p', { text: l.replace(/\*\*(.+?)\*\*/g, '$1') });
-  }));
+  const md = (t) => t.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\w)/g, '$1$2').replace(/`([^`]+)`/g, '$1');
+  const webBody = (text) => {
+    const out = [];
+    let table = null;
+    for (const l of String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
+      let m;
+      // 표: | a | b | 줄을 묶어서, 구분 줄(|---|)은 버림
+      if (/^\|.*\|$/.test(l)) {
+        if (/^\|[\s:|-]+\|$/.test(l)) continue;
+        const cells = l.slice(1, -1).split('|').map((c) => md(c.trim()));
+        if (!table) { table = el('div', { class: 'cp-wtab' }); out.push(table); }
+        table.append(el('div', { class: `cp-wtr${table.children.length ? '' : ' h'}` }, cells.map((c) => el('span', { text: c }))));
+        continue;
+      }
+      table = null;
+      if ((m = l.match(/^#{1,4}\s*(.+)$/))) out.push(el('h4', { text: md(m[1]) }));
+      else if ((m = l.match(/^[[(（]\s*(?:사진|이미지|짤)\s*[:：]\s*(.+?)[\])）]$/))) out.push(el('div', { class: 'cp-wph', text: `🖼 ${m[1]}` }));
+      else if ((m = l.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/))) out.push(el('div', { class: 'cp-wli', text: md(m[1]) }));
+      else out.push(el('p', { text: md(l) }));
+    }
+    return el('div', { class: 'cp-wbody' }, out);
+  };
   function webScreen() {
     const v = S.wb || { view: 'home' };
     const W = S.d.web || { searches: [], pages: [], news: [] };

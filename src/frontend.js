@@ -245,6 +245,9 @@ const CSS = `
 .cp-wbody{display:flex;flex-direction:column;gap:7px;font-size:14px;line-height:1.55;word-break:break-word}
 .cp-wbody p{margin:0}.cp-wbody h4{margin:6px 0 0;font-size:15px}
 .cp-wli{padding-left:14px;position:relative}.cp-wli::before{content:'•';position:absolute;left:3px;color:var(--acc)}
+.cp-wtab{display:flex;flex-direction:column;border:1px solid #e3e6ee;border-radius:8px;overflow:hidden;font-size:12.5px}
+.cp-wtr{display:flex}.cp-wtr+.cp-wtr{border-top:1px solid #eef0f4}.cp-wtr.h{background:#f1f3f8;font-weight:700}
+.cp-wtr span{flex:1;padding:5px 7px;min-width:0;word-break:break-word}
 .cp-wph{background:#eef0f6;border-radius:10px;padding:10px;color:#4b5068;font-size:12.5px}
 .cp-root .cp-sh .cp-wstar.cp-on{color:#f5b301!important}
 .cp-qbody{background:#fff;border-radius:14px;padding:14px;box-shadow:0 2px 10px #1b1f3a12;display:flex;flex-direction:column;gap:10px}
@@ -864,13 +867,28 @@ export function setup(ctx) {
     starO: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>',
   };
   // 본문 줄 → 화면(## 소제목, - 목록, [사진: …])
-  const webBody = (text) => el('div', { class: 'cp-wbody' }, String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
-    let m;
-    if ((m = l.match(/^#{1,4}\s*(.+)$/))) return el('h4', { text: m[1] });
-    if ((m = l.match(/^[[(（]\s*(?:사진|이미지|짤)\s*[:：]\s*(.+?)[\])）]$/))) return el('div', { class: 'cp-wph', text: `🖼 ${m[1]}` });
-    if ((m = l.match(/^[-*•]\s+(.+)$/))) return el('div', { class: 'cp-wli', text: m[1] });
-    return el('p', { text: l.replace(/\*\*(.+?)\*\*/g, '$1') });
-  }));
+  const md = (t) => t.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\w)/g, '$1$2').replace(/`([^`]+)`/g, '$1');
+  const webBody = (text) => {
+    const out = [];
+    let table = null;
+    for (const l of String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
+      let m;
+      // 표: | a | b | 줄을 묶어서, 구분 줄(|---|)은 버림
+      if (/^\|.*\|$/.test(l)) {
+        if (/^\|[\s:|-]+\|$/.test(l)) continue;
+        const cells = l.slice(1, -1).split('|').map((c) => md(c.trim()));
+        if (!table) { table = el('div', { class: 'cp-wtab' }); out.push(table); }
+        table.append(el('div', { class: `cp-wtr${table.children.length ? '' : ' h'}` }, cells.map((c) => el('span', { text: c }))));
+        continue;
+      }
+      table = null;
+      if ((m = l.match(/^#{1,4}\s*(.+)$/))) out.push(el('h4', { text: md(m[1]) }));
+      else if ((m = l.match(/^[[(（]\s*(?:사진|이미지|짤)\s*[:：]\s*(.+?)[\])）]$/))) out.push(el('div', { class: 'cp-wph', text: `🖼 ${m[1]}` }));
+      else if ((m = l.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/))) out.push(el('div', { class: 'cp-wli', text: md(m[1]) }));
+      else out.push(el('p', { text: md(l) }));
+    }
+    return el('div', { class: 'cp-wbody' }, out);
+  };
   function webScreen() {
     const v = S.wb || { view: 'home' };
     const W = S.d.web || { searches: [], pages: [], news: [] };

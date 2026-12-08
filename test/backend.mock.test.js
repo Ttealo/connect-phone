@@ -274,7 +274,7 @@ test('커뮤니티: 게시판·익명/닉네임·반응·본편 글·주입·자
   const asked = [];
   h.api.generate.quiet = async (req) => {
     const sys = req.messages[0].content;
-    if (/익명 게시판」 게시판을 채운다/.test(sys) || /「익명 게시판」 게시판/.test(sys)) { asked.push({ k: 'anon', sys }); return { content: '[글 -30] 콜백 (익명): 요즘 일이 손에 안 잡힘\n누가 자꾸 생각나서\n[추천] 7\n[댓글] 군중 (익명): 연애네\n[댓글] 하루 (익명): 나인 척\n[글 -5] 군중 (익명): 야식 추천 좀' }; }
+    if (/익명 게시판」 게시판을 채운다/.test(sys) || /「익명 게시판」 게시판/.test(sys)) { asked.push({ k: 'anon', sys }); return { content: '[글 -30] 콜백 (익명): 요즘 일이 손에 안 잡힘\n누가 자꾸 생각나서\n[추천] 7\n[댓글] 군중 (군중): 연애네\n[댓글] 하루 (익명): 나인 척\n[글 -5] 군중 (익명): 야식 추천 좀' }; }
     if (/게시판을 채운다/.test(sys)) { asked.push({ k: 'nick', sys }); return { content: '[글 -20] 콜백 (판사님GM): 이번 캠페인 후기\n다들 고생함\n[댓글] 주사위중독 (주사위중독): ㄱㅅㄱㅅ\n[글 -2] 룰북수집가 (룰북수집가): 새 룰북 삼' }; }
     if (/방금 글을 올렸다/.test(sys)) { asked.push({ k: 'react', sys }); return { content: '[추천] 5\n[댓글] 콜백 (익명): 이거 누구냐 ㅋㅋ\n[댓글] 군중 (익명): ㅇㅈ' }; }
     if (/댓글을 달았다/.test(sys)) { asked.push({ k: 'reply', sys }); return { content: '[댓글] 콜백 (판사님GM): ㅇㅇ 다음 주' }; }
