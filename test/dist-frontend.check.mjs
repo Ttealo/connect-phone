@@ -28,7 +28,7 @@ const api = {
   },
   chats: { get: async (id) => chats[id] || null, getActive: async () => chats.chat1 },
   chat: { getMessages: async (id) => structuredClone(messages[id] || []) },
-  characters: { get: async (id) => ({ cb: { id: 'cb', name: '콜백', description: 'GM' } })[id] || null },
+  characters: { get: async (id) => ({ cb: { id: 'cb', name: '콜백', description: 'GM', image_id: 'img1' } })[id] || null },
   personas: { get: async () => ({ id: 'p1', name: '하루' }), getActive: async () => ({ id: 'p1', name: '하루' }) },
   connections: { list: async () => [{ id: 'k1', name: '보조', model: 'flash' }] },
   generate: { quiet: async () => ({ content: replies.shift() ?? '(답 없음)' }), raw: async () => ({ content: '(답 없음)' }) },
@@ -225,7 +225,7 @@ click('.cp-bell'); await wait(20);
 ok(S_chat(), '알림: 누르면 그 대화방으로');
 function S_chat() { return !!root().querySelector('.cp-chat') && /콜백/.test(root().querySelector('.cp-ch').textContent); }
 // 프로필 사진: 채팅 캐릭터는 Lumiverse 아바타
-ok(root().querySelector('.cp-ch .cp-avi')?.getAttribute('src') === '/api/v1/characters/cb/avatar', '사진: 캐릭터 아바타 주소');
+ok(root().querySelector('.cp-ch .cp-avi')?.getAttribute('src') === '/api/v1/characters/cb/avatar?size=sm', '사진: 캐릭터 아바타 주소');
 // 반응
 click('.cp-ln', '판 다 식었다'); await wait(20);
 ok(root().querySelector('.cp-mact'), '메시지 누르면 반응·답글·고정 메뉴');

@@ -1777,11 +1777,11 @@ export function setup(ctx) {
 
   const person = (id) => (id === 'me' ? { name: S.d.me.nick, nick: S.d.me.nick, color: S.d.me.color } : S.d.people[id] || { name: '?', nick: '?' });
   // 프로필 사진: 직접 넣은 것 → 채팅 캐릭터면 Lumiverse 아바타 → 없으면 글자
-  const charAv = (cid) => (cid ? `/api/v1/characters/${encodeURIComponent(cid)}/avatar` : '');
+  const charAv = (p) => (p?.charAv && p.characterId ? `/api/v1/characters/${encodeURIComponent(p.characterId)}/avatar?size=sm` : '');
   const imgOf = (id) => {
     if (id === 'me') return S.d?.me?.avatar || '';
     const p = S.d?.people?.[id];
-    return p?.avatar || charAv(p?.characterId);
+    return p?.avatar || charAv(p);
   };
   const av = (id, size, status) => { const p = person(id); return avatar(p.nick || p.name, p.color, size, status, imgOf(id)); };
   const statusOf = (id) => (id === 'me' ? S.d.me.status : S.d.statuses?.[id]?.status || '온라인');
@@ -2788,7 +2788,7 @@ export function setup(ctx) {
         el('label', { class: 'cp-row', style: 'font-size:13px' }, [snsBox, 'SNS 계정 있음']),
         el('label', { class: 'cp-f' }, ['SNS 핸들(@ 없이)', inp('handle', 'mango_cat')]),
         el('label', { class: 'cp-f' }, ['SNS 소개', area('bio', '프로필에 보이는 한 줄', 2)]),
-        imgField(e, e.nick || e.name || '?', S.d.people[e.id]?.color, charAv(S.d.people[e.id]?.characterId)),
+        imgField(e, e.nick || e.name || '?', S.d.people[e.id]?.color, charAv(S.d.people[e.id])),
         bannerField(e),
         el('div', { class: 'cp-row' }, [
           el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note, activity: e.activity, sns: e.sns !== false, handle: e.handle, bio: e.bio, avatar: e.avatar || '', banner: e.banner || '' } }); S.edit = null; return r; }) }),

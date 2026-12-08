@@ -1427,6 +1427,9 @@ export function start(api) {
     const threads = {};
     for (const [k, list] of Object.entries(c.view.threads)) threads[k] = list.slice(-300).map(({ id, from, text, at, src, seq, re, pin, react }) => ({ id, from, text, at, src, seq: seq || 0, ...(re ? { re } : {}), ...(pin ? { pin } : {}), ...(react ? { react } : {}) }));
     const active = await personaOf(user, '');
+    // 채팅 캐릭터의 Lumiverse 아바타가 있으면 표시(없는 캐릭터에 주소를 부르면 404만 쌓인다)
+    const people = {};
+    for (const [id, p] of Object.entries(c.view.people)) { const card = p.characterId ? await getChar(p.characterId, user) : null; people[id] = card?.image_id ? { ...p, charAv: true } : p; }
     return {
       connected: true,
       chatId: c.chat.id,
@@ -1435,7 +1438,7 @@ export function start(api) {
       me: c.phone.me,
       personaName: c.personaName,
       personaMismatch: !!(active?.id && c.phone.me.personaId && active.id !== c.phone.me.personaId) ? active.name || '' : '',
-      people: c.view.people,
+      people,
       servers: c.view.servers,
       threads,
       statuses: c.view.statuses,
