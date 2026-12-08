@@ -629,31 +629,57 @@ const I = {
   plus: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   redo: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></svg>',
 };
+const G = (d, extra = '') => `<svg viewBox="0 0 24 24" width="28" height="28" fill="#fff" ${extra}>${d}</svg>`;
+const GLYPH = {
+  msg: G('<path d="M4 4.5h16a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V18.5H4A2.5 2.5 0 0 1 1.5 16V7A2.5 2.5 0 0 1 4 4.5z"/><circle cx="8" cy="11.5" r="1.5" fill="#5b6cf5"/><circle cx="12" cy="11.5" r="1.5" fill="#5b6cf5"/><circle cx="16" cy="11.5" r="1.5" fill="#5b6cf5"/>'),
+  sms: G('<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M4 7.5l8 6 8-6" fill="none" stroke="#1fae6a" stroke-width="2" stroke-linecap="round"/>'),
+  me: G('<circle cx="12" cy="8.5" r="4.5"/><path d="M3.5 21c.8-4.5 4.3-7 8.5-7s7.7 2.5 8.5 7z"/>'),
+  clock: G('<circle cx="12" cy="12" r="9.5"/><path d="M12 7v5.5l3.5 2" fill="none" stroke="#f08a1c" stroke-width="2.2" stroke-linecap="round"/>'),
+  people: G('<circle cx="9" cy="8.5" r="3.8"/><path d="M1.8 20.5c.6-4 3.6-6 7.2-6s6.6 2 7.2 6z"/><circle cx="17.3" cy="9.3" r="2.9" opacity=".8"/><path d="M16.6 13.8c3 .1 5.2 2 5.6 5.2h-4.3" opacity=".8"/>'),
+  sns: G('<path d="M12 21s-8.5-5.2-8.5-11A4.8 4.8 0 0 1 12 7.3 4.8 4.8 0 0 1 20.5 10c0 5.8-8.5 11-8.5 11z"/>'),
+  board: G('<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round"/>'),
+  web: G('<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c3 3 3 16 0 19M12 2.5c-3 3-3 16 0 19" fill="none" stroke="#2f7cf6" stroke-width="1.6"/>'),
+};
+// bg: 위→아래 두 색(글로시 그라디언트)
 const APPS = [
-  { id: 'msg', name: '메신저', bg: '#5865f2', glyph: '💬' },
-  { id: 'sms', name: '문자', bg: '#3ba55c', glyph: '✉️' },
-  { id: 'me', name: '나', bg: '#eb459e', glyph: '🙂' },
-  { id: 'clock', name: '시계', bg: '#faa61a', glyph: '🕒' },
-  { id: 'people', name: '사람', bg: '#1abc9c', glyph: '👥' },
-  { id: 'sns', name: 'SNS', bg: '#e67e22', glyph: '📷', soon: true },
-  { id: 'board', name: '커뮤니티', bg: '#9b59b6', glyph: '📋', soon: true },
-  { id: 'web', name: '웹', bg: '#3498db', glyph: '🌐', soon: true },
+  { id: 'msg', name: '메신저', bg: ['#8c9bff', '#4a55e8'] },
+  { id: 'sms', name: '문자', bg: ['#5fe3a1', '#14a35f'] },
+  { id: 'me', name: '나', bg: ['#ff9ad0', '#e2408f'] },
+  { id: 'clock', name: '시계', bg: ['#ffd36b', '#f08a1c'] },
+  { id: 'people', name: '사람', bg: ['#62e6d3', '#11a597'] },
+  { id: 'sns', name: 'SNS', bg: ['#ff9f7a', '#f2456b'], soon: true },
+  { id: 'board', name: '커뮤니티', bg: ['#c7a6ff', '#8b5cf6'], soon: true },
+  { id: 'web', name: '웹', bg: ['#8cc6ff', '#2f7cf6'], soon: true },
 ];
+const DOCK = ['msg', 'sms', 'web', 'clock'];
+const NAV = {
+  recent: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 5v14M12 5v14M17 5v14"/></svg>',
+  home: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="5"/></svg>',
+  back: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  wifi: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r="1.3" fill="currentColor" stroke="none"/></svg>',
+  signal: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><rect x="3" y="15" width="3.4" height="6" rx="1"/><rect x="8.2" y="11" width="3.4" height="10" rx="1"/><rect x="13.4" y="7" width="3.4" height="14" rx="1"/><rect x="18.6" y="3" width="3.4" height="18" rx="1"/></svg>',
+};
 const STATUS_COLOR = { 온라인: '#23a55a', 자리비움: '#f0b232', 방해금지: '#f23f43', 오프라인: '#80848e' };
 
 const CSS = `
-.cp-root{--bg:#313338;--bg2:#2b2d31;--bg3:#1e1f22;--txt:#dbdee1;--mut:#949ba4;--acc:#5865f2;--hov:#35373c;font-family:"gg sans","Noto Sans KR","Pretendard",system-ui,sans-serif;color:var(--txt);height:100%;display:flex;flex-direction:column;background:#111214;border-radius:inherit;overflow:hidden;font-size:14px}
+.cp-root{--wall:radial-gradient(70% 38% at 50% 34%,#4b5878 0 60%,#0000 61%),radial-gradient(110% 60% at 50% 34%,#5d6787 0 60%,#0000 61%),radial-gradient(150% 85% at 50% 34%,#6f7398 0 58%,#0000 59%),linear-gradient(170deg,#7a7ea6 0%,#5e6a8e 45%,#6c6a9c 100%);--bg:#313338;--bg2:#2b2d31;--bg3:#1e1f22;--txt:#dbdee1;--mut:#949ba4;--acc:#5865f2;--hov:#35373c;font-family:"gg sans","Noto Sans KR","Pretendard",system-ui,sans-serif;color:var(--txt);height:100%;display:flex;flex-direction:column;background:#111214;border-radius:inherit;overflow:hidden;font-size:14px}
 .cp-root *{box-sizing:border-box}
 .cp-root button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .cp-root input,.cp-root textarea,.cp-root select{font:inherit;color:var(--txt);background:var(--bg3);border:1px solid #0000;border-radius:6px;padding:7px 9px;width:100%}
 .cp-root textarea{resize:vertical}
 .cp-root input:focus,.cp-root textarea:focus,.cp-root select:focus{outline:2px solid var(--acc);outline-offset:-1px}
-.cp-bar{display:flex;align-items:center;gap:8px;padding:6px 14px 4px;font-size:12px;font-weight:600;color:#fff;background:#111214;flex:0 0 auto;cursor:move}
+.cp-bar{display:flex;align-items:center;gap:6px;padding:9px 18px 5px;font-size:13px;font-weight:600;color:#fff;background:#111214;flex:0 0 auto;cursor:move;letter-spacing:.2px}
+.cp-bar svg{display:block}
+.cp-batt{font-size:10px;font-weight:800;background:#fff;color:#2b2f45;border-radius:7px;padding:1px 5px;line-height:13px}
+.cp-root.cp-h{background:var(--wall)}
+.cp-root.cp-h .cp-bar,.cp-root.cp-h .cp-homebar{background:transparent;text-shadow:0 1px 2px #0004}
+.cp-root.cp-h .cp-screen{background:transparent}
 .cp-bar .cp-grow{text-align:center;color:var(--mut);font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .cp-x{font-size:15px;line-height:1;padding:2px 4px;color:var(--mut)!important}
 .cp-screen{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg);position:relative}
-.cp-homebar{flex:0 0 18px;display:flex;justify-content:center;align-items:center;background:#111214}
-.cp-homebar button{width:110px;height:5px;border-radius:3px;background:#c4c9ce;padding:0}
+.cp-homebar{flex:0 0 44px;display:flex;justify-content:space-around;align-items:center;background:#111214;padding:0 30px}
+.cp-homebar button{color:#e9ebf5!important;padding:8px 14px!important;border-radius:14px;display:flex}
+.cp-homebar button:hover{background:#ffffff1f!important}
 .cp-grow{flex:1;min-width:0}
 .cp-row{display:flex;align-items:center;gap:8px}
 .cp-col{display:flex;flex-direction:column;gap:8px}
@@ -666,15 +692,37 @@ const CSS = `
 .cp-btn.cp-danger{background:#da373c!important}
 .cp-btn:disabled{opacity:.5;cursor:default}
 .cp-link{color:#00a8fc!important;font-size:12px}
-.cp-home{flex:1;display:flex;flex-direction:column;background:radial-gradient(120% 80% at 20% 0%,#404eed 0%,#23272a 55%,#111214 100%);padding:28px 18px 12px}
+.cp-home{flex:1;min-height:0;display:flex;flex-direction:column;padding:6% 7% 4px;gap:14px;overflow-y:auto}
+.cp-wid{display:grid;grid-template-columns:1fr 1.05fr;gap:12px;margin-top:auto}
+.cp-gl{position:relative;overflow:hidden;box-shadow:0 10px 24px #1b1f3a40,inset 0 1px 0 #ffffffb0,inset 0 -1px 0 #0000001a}
+.cp-gl::after{content:"";position:absolute;inset:0 0 52% 0;background:linear-gradient(#ffffff55,#ffffff00);pointer-events:none;border-radius:inherit}
+.cp-root .cp-wsq{grid-row:span 2;border-radius:26px;padding:14px 15px;color:#fff;background:linear-gradient(160deg,#6db4ff 0%,#3f8ff0 60%,#3b7fe3 100%);display:flex;flex-direction:column;min-height:150px;text-align:left}
+.cp-wsq .cp-orb{position:absolute;right:12px;top:10px;width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 38% 35%,#fff3b0,#ffd23f 55%,#f5b400);box-shadow:0 0 0 5px #ffffff2e,0 4px 10px #0003}
+.cp-wsq .cp-big{margin-top:auto;font-size:30px;font-weight:700;letter-spacing:-.5px}
+.cp-wsq .cp-wl{font-size:12px;opacity:.92;line-height:1.35;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.cp-pill{border-radius:30px;padding:10px 14px;text-align:center;color:#1d2140;background:linear-gradient(120deg,#c3d2ff 0%,#dfe6ff 45%,#c8fbef 100%)}
+.cp-pill .cp-pt{font-size:12px;font-weight:600;opacity:.85}
+.cp-pill .cp-pg{font-size:16px;font-weight:800;letter-spacing:-.3px}
+.cp-stat{border-radius:30px;padding:9px 14px;background:linear-gradient(180deg,#eef0f8,#d9dcea);color:#1d2140;display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700;text-align:left}
+.cp-stat span{display:flex;align-items:center;gap:7px}
+.cp-stat i{width:14px;height:14px;border-radius:50%;display:inline-block;box-shadow:inset 0 1px 0 #fff8}
+.cp-root .cp-search{border-radius:30px;background:linear-gradient(#fff,#eef0f6);color:#2b2f45;display:flex;align-items:center;gap:10px;padding:9px 12px;text-align:left;box-shadow:0 8px 20px #1b1f3a30,inset 0 1px 0 #fff}
+.cp-search .cp-grow{font-size:13px;color:#555b75;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.cp-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 6px}
+.cp-app{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:#fff;position:relative;text-shadow:0 1px 3px #0006}
+.cp-app .cp-ic{width:56px;height:56px;border-radius:19px;display:flex;align-items:center;justify-content:center}
+.cp-app .cp-ic svg{position:relative;z-index:1;filter:drop-shadow(0 1px 1px #0002)}
+.cp-app.cp-soon .cp-ic{filter:saturate(.55);opacity:.7}
+.cp-app.cp-soon span{opacity:.7}
+.cp-dots{display:flex;justify-content:center;gap:7px;align-items:center}
+.cp-dots i{width:6px;height:6px;border-radius:50%;background:#ffffff80}
+.cp-dots i.cp-on{background:#fff;width:7px;height:7px}
+.cp-dock{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:10px 4px 2px}
+.cp-dock .cp-app span:not(.cp-badge){display:none}
+.cp-badge{position:absolute;top:-5px;right:2px;background:linear-gradient(#ff6b6e,#e5383b);color:#fff;border-radius:10px;min-width:20px;height:20px;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 5px;box-shadow:0 2px 6px #0004,inset 0 1px 0 #fff6;z-index:2;text-shadow:none}
 .cp-big{font-size:54px;font-weight:300;color:#fff;letter-spacing:-1px;line-height:1}
 .cp-date{color:#e3e5e8;font-size:14px;margin-top:6px}
 .cp-place{color:#c9cdfb;font-size:12px;margin-top:4px}
-.cp-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px 8px;margin-top:auto;padding-bottom:8px}
-.cp-app{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:11px;color:#fff;position:relative}
-.cp-app .cp-ic{width:52px;height:52px;border-radius:15px;display:flex;align-items:center;justify-content:center;font-size:26px;box-shadow:0 2px 8px #0006}
-.cp-app.cp-soon{opacity:.45}
-.cp-badge{position:absolute;top:-4px;right:6px;background:#f23f43;color:#fff;border-radius:9px;min-width:18px;height:18px;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px;border:3px solid #23272a}
 .cp-msgr{flex:1;min-height:0;display:flex}
 .cp-rail{flex:0 0 62px;background:var(--bg3);display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 0;overflow-y:auto}
 .cp-sv{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:#fff;background:var(--bg);transition:border-radius .15s;position:relative;flex:0 0 auto}
@@ -768,7 +816,19 @@ export function setup(ctx) {
     drafts: {}, seen: lsGet('seen', {}),
   };
   const save = () => { lsSet('screen', S.screen === 'chat' ? 'msg' : S.screen); lsSet('server', S.server); };
-  const go = (screen, extra = {}) => { Object.assign(S, { screen, members: false, edit: null, error: '' }, extra); save(); render(); };
+  const hist = [];
+  const go = (screen, extra = {}) => {
+    if (screen === 'home') hist.length = 0;
+    else if (screen !== S.screen || extra.thread !== undefined) hist.push({ screen: S.screen, server: S.server, thread: S.thread });
+    if (hist.length > 30) hist.shift();
+    Object.assign(S, { screen, members: false, edit: null, error: '' }, extra); save(); render();
+  };
+  const goBack = () => {
+    if (S.edit) { S.edit = null; render(); return; }
+    const h = hist.pop();
+    if (!h) { go('home'); return; }
+    Object.assign(S, { screen: h.screen, server: h.server, thread: h.thread, members: false, edit: null, error: '' }); save(); render();
+  };
 
   const activeChatId = () => { try { return ctx.getActiveChat?.()?.chatId || ''; } catch { return ''; } };
   async function refresh(create = false) {
@@ -841,7 +901,7 @@ export function setup(ctx) {
       const h = Math.max(520, Math.min(820, window.innerHeight - 60));
       const w = Math.round(h * 0.48);
       const fw = ctx.ui.createFloatWidget({ width: w, height: h, initialPosition: { x: Math.max(8, window.innerWidth - w - 28), y: Math.max(8, Math.round((window.innerHeight - h) / 2)) }, snapToEdge: false, tooltip: '커넥트폰', chromeless: true, touchScrollMode: 'native' });
-      fw.root.append(el('div', { style: `width:${w}px;height:${h}px;border-radius:34px;padding:9px;background:#0b0c0e;box-shadow:0 12px 40px #000a, inset 0 0 0 2px #2a2c30` }, [el('div', { style: 'width:100%;height:100%;border-radius:26px;overflow:hidden' }, [root])]));
+      fw.root.append(el('div', { style: `width:${w}px;height:${h}px;border-radius:34px;padding:9px;background:linear-gradient(145deg,#ffffff 0%,#e6e8ef 40%,#c9ccd8 100%);box-shadow:0 18px 50px #0007,0 2px 6px #0003,inset 0 1px 0 #fff,inset 0 0 0 1px #b8bccb` }, [el('div', { style: 'width:100%;height:100%;border-radius:26px;overflow:hidden' }, [root])]));
       if (!removeStyle) fw.root.append(el('style', { text: CSS }));
       fw.setVisible(false);
       win = { show: () => fw.setVisible(true), hide: () => fw.setVisible(false), visible: () => fw.isVisible(), destroy: () => fw.destroy() };
@@ -877,14 +937,21 @@ export function setup(ctx) {
       return;
     }
     chatParts = null;
-    root.replaceChildren(statusBar(), screenEl(), el('div', { class: 'cp-homebar' }, [el('button', { type: 'button', title: '홈', 'aria-label': '홈', onclick: () => go('home') })]));
+    root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people'].includes(S.screen));
+    root.replaceChildren(statusBar(), screenEl(), el('div', { class: 'cp-homebar' }, [
+      el('button', { type: 'button', title: '메신저', 'aria-label': '메신저', html: NAV.recent, onclick: () => S.d?.connected && go('msg') }),
+      el('button', { type: 'button', title: '홈', 'aria-label': '홈', html: NAV.home, onclick: () => go('home') }),
+      el('button', { type: 'button', title: '뒤로', 'aria-label': '뒤로', html: NAV.back, onclick: goBack }),
+    ]));
   }
   function statusBar() {
     const c = S.d?.clock;
     return el('div', { class: 'cp-bar' }, [
       el('span', { text: c?.known ? fmtHM(c.min) : '--:--' }),
       el('span', { class: 'cp-grow', text: S.d?.chatName || '커넥트폰' }),
-      el('span', { text: '▂▄▆ 🔋' }),
+      el('span', { html: NAV.wifi }),
+      el('span', { html: NAV.signal }),
+      el('span', { class: 'cp-batt', text: '100' }),
       el('button', { class: 'cp-x', type: 'button', text: '✕', title: '닫기', onclick: () => toggle(false) }),
     ]);
   }
@@ -910,17 +977,42 @@ export function setup(ctx) {
   // ── 홈 ──
   function home() {
     const c = S.d.clock;
-    const badge = { msg: unreadWhere((k) => !k.startsWith('sms:')), sms: unreadWhere((k) => k.startsWith('sms:')) };
+    const unreadMsg = unreadWhere((k) => !k.startsWith('sms:'));
+    const unreadSms = unreadWhere((k) => k.startsWith('sms:'));
+    const badge = { msg: unreadMsg, sms: unreadSms };
+    const phoneCount = Object.values(S.d.threads).reduce((n, t) => n + t.length, 0);
+    const greet = !c.known ? '안녕하세요' : (() => { const h = Math.floor(((c.min % 1440) + 1440) % 1440 / 60); return h < 5 ? '늦은 밤이에요' : h < 11 ? '좋은 아침' : h < 17 ? '좋은 오후' : h < 21 ? '좋은 저녁' : '편안한 밤'; })();
+    const appBtn = (a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id); } }, [
+      el('div', { class: 'cp-ic cp-gl', style: `background:linear-gradient(160deg,${a.bg[0]},${a.bg[1]})`, html: GLYPH[a.id] }),
+      el('span', { text: a.name }),
+      badge[a.id] ? el('span', { class: 'cp-badge', text: String(badge[a.id]) }) : null,
+    ]);
+    const byId = Object.fromEntries(APPS.map((a) => [a.id, a]));
     return el('div', { class: 'cp-home' }, [
-      el('div', { class: 'cp-big', text: c.known ? fmtHM(c.min) : '--:--' }),
-      el('div', { class: 'cp-date', text: c.known ? `${c.approx ? '약 · ' : ''}${fmtDay(c.min)}` : '시간 미정 — 시계에서 정하거나 본편 첫 응답이 정해요' }),
-      c.place ? el('div', { class: 'cp-place', text: `📍 ${c.place}` }) : null,
-      S.d.me.statusMsg ? el('div', { class: 'cp-place', text: `💬 ${S.d.me.statusMsg}` }) : null,
-      el('div', { class: 'cp-grid' }, APPS.map((a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id); } }, [
-        el('div', { class: 'cp-ic', style: `background:${a.bg}`, text: a.glyph }),
-        el('span', { text: a.name }),
-        badge[a.id] ? el('span', { class: 'cp-badge', text: String(badge[a.id]) }) : null,
-      ]))),
+      el('div', { class: 'cp-wid' }, [
+        el('button', { class: 'cp-wsq cp-gl', type: 'button', title: '시계', onclick: () => go('clock') }, [
+          el('div', { class: 'cp-orb' }),
+          el('div', { class: 'cp-big', text: c.known ? fmtHM(c.min) : '--:--' }),
+          el('div', { class: 'cp-wl', style: 'font-weight:700', text: c.known ? `${c.approx ? '약 · ' : ''}${fmtDay(c.min)}` : '시간 미정' }),
+          el('div', { class: 'cp-wl', text: c.place ? `📍 ${c.place}` : (c.known ? '장소 미정' : '시계에서 정하거나 본편 첫 응답이 정해요') }),
+        ]),
+        el('div', { class: 'cp-pill cp-gl' }, [
+          el('div', { class: 'cp-pt', text: c.since ? `폰에서 ${c.sinceLabel} 흐름` : (S.d.chatName || '커넥트폰') }),
+          el('div', { class: 'cp-pg', text: greet }),
+        ]),
+        el('div', { class: 'cp-stat cp-gl' }, [
+          el('span', {}, [el('i', { style: 'background:#23c16b' }), `안 읽음 ${unreadMsg + unreadSms}`]),
+          el('span', {}, [el('i', { style: 'background:#3b8cf0' }), `폰 메시지 ${phoneCount}`]),
+          el('span', {}, [el('i', { style: 'background:#f2457a' }), `사람 ${Object.keys(S.d.people).length}`]),
+        ]),
+      ]),
+      el('button', { class: 'cp-search', type: 'button', title: '나', onclick: () => go('me') }, [
+        avatar(S.d.me.nick, S.d.me.color, 28, S.d.me.status),
+        el('span', { class: 'cp-grow', text: S.d.me.statusMsg ? `💬 ${S.d.me.statusMsg}` : `${S.d.me.nick} · ${S.d.me.status || '온라인'}` }),
+      ]),
+      el('div', { class: 'cp-grid' }, APPS.filter((a) => !DOCK.includes(a.id)).map(appBtn)),
+      el('div', { class: 'cp-dots' }, [el('i', { class: 'cp-on' }), el('i')]),
+      el('div', { class: 'cp-dock' }, DOCK.map((id) => appBtn(byId[id]))),
     ]);
   }
 
@@ -1021,8 +1113,7 @@ export function setup(ctx) {
 
   // ── 대화 화면 ──
   function openThread(key) {
-    S.thread = key; S.screen = 'chat'; S.members = false; S.error = ''; save();
-    render();
+    go('chat', { thread: key });
   }
   function chatScreen() {
     const key = S.thread;
@@ -1057,15 +1148,15 @@ export function setup(ctx) {
     if (!P) return;
     const key = P.key;
     const t = splitThread(key);
-    const back = () => { S.thread = ''; go(t.kind === 'sms' ? 'sms' : 'msg', t.kind === 'ch' ? { server: t.server } : t.kind === 'dm' ? { server: 'dm' } : {}); };
+    const back = () => { if (hist.length) { goBack(); return; } S.thread = ''; go(t.kind === 'sms' ? 'sms' : 'msg', t.kind === 'ch' ? { server: t.server } : t.kind === 'dm' ? { server: 'dm' } : {}); };
     const right = t.kind === 'ch' ? el('button', { class: 'cp-ib', type: 'button', title: '멤버', html: I.people, onclick: () => { S.members = !S.members; updateChat(); } }) : null;
     const sub = t.kind !== 'ch' ? S.d.statuses?.[t.person]?.msg || statusOf(t.person) : S.d.servers.find((s) => s.id === t.server)?.name || '';
-    P.head.replaceChildren(
+    P.head.replaceChildren(...[
       el('button', { class: 'cp-ib', type: 'button', title: '뒤로', html: I.back, onclick: back }),
       t.kind !== 'ch' ? avatar(person(t.person).nick, person(t.person).color, 28, statusOf(t.person)) : null,
       el('div', { class: 'cp-grow' }, [el('b', { text: titleOf(key) }), el('div', { class: 'cp-mut', text: sub })]),
       right,
-    );
+    ].filter(Boolean));
     const list = S.d.threads[key] || [];
     const frag = [];
     let day = '';

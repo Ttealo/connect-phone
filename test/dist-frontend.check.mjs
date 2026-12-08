@@ -97,7 +97,7 @@ await wait(150);
 ok(/판 다 식었다/.test(text()), '답장 도착');
 ok(/23:42/.test(root().querySelector('.cp-bar').textContent), '상태 줄 시각: 23:40 +1(보냄) +1(답장)');
 // 시계
-click('.cp-homebar button');
+click('.cp-homebar button', '홈');
 await wait(20);
 click('.cp-app', '시계');
 await wait(20);
@@ -106,14 +106,14 @@ click('.cp-chip', '+1시간');
 await wait(60);
 ok(/00:42/.test(text()), '시간 굴리기 +1시간 → 다음 날 00:42');
 // 나
-click('.cp-homebar button'); await wait(20);
+click('.cp-homebar button', '홈'); await wait(20);
 click('.cp-app', '나'); await wait(20);
 const nick = [...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('닉네임')).querySelector('input');
 nick.value = '하루하루'; nick.dispatchEvent(new window.Event('input'));
 click('.cp-btn', '저장'); await wait(60);
 ok(/하루하루/.test(text()), '나: 닉네임 저장');
 // 서버 만들기 → 채널 → 보내기
-click('.cp-homebar button'); await wait(20);
+click('.cp-homebar button', '홈'); await wait(20);
 click('.cp-app', '메신저'); await wait(20);
 click('.cp-sv', '서버 만들기'); await wait(20);
 const nameIn = [...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('서버 이름')).querySelector('input');

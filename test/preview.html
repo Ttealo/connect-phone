@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>커넥트폰 미리보기</title>
+<!-- 실제 Lumiverse 없이 화면만 보는 용도. 실행: node scripts/preview.js → http://localhost:5178/test/preview.html -->
+<body style="margin:0;height:100vh;background:#e9ebf2;font-family:system-ui">
+<script type="module">
+const files = new Map();
+const chats = { chat1: { id: 'chat1', character_id: 'cb', name: '콜백과의 밤', metadata: {} } };
+const messages = { chat1: [{ id: 'u1', role: 'user', content: '접속' }, { id: 'a1', role: 'assistant', content: '어, 왔네.\n<state_update>\n시간: 2026년 3월 14일(토) 23:40\n장소: 내 방\n</state_update>\n<connect>\nDM 콜백: 늦었다\n상태 콜백: 방해금지 마감 중\n</connect>' }] };
+let toFront = null, backMsg = null;
+const api = {
+  log: console, userStorage: {
+    exists: async (p, u) => files.has(`${u}|${p}`),
+    getJson: async (p, o) => structuredClone(files.get(`${o.userId}|${p}`) ?? o.fallback),
+    setJson: async (p, v, o) => { files.set(`${o.userId}|${p}`, structuredClone(v)); },
+    delete: async (p, u) => { files.delete(`${u}|${p}`); }, list: async () => [],
+  },
+  chats: { get: async (id) => chats[id] || null, getActive: async () => chats.chat1 },
+  chat: { getMessages: async (id) => structuredClone(messages[id] || []) },
+  characters: { get: async (id) => ({ cb: { id: 'cb', name: '콜백', description: 'GM' } })[id] || null },
+  personas: { get: async () => ({ id: 'p1', name: '하루' }), getActive: async () => ({ id: 'p1', name: '하루' }) },
+  connections: { list: async () => [] },
+  generate: { quiet: async () => ({ content: '[+1] 콜백: 늦었네\n[+0] 콜백: 판 다 식었다' }), raw: async () => ({ content: '(답 없음)' }) },
+  registerInterceptor: () => () => {}, registerMessageContentProcessor: () => {},
+  onFrontendMessage: (h) => { backMsg = h; return () => {}; },
+  sendToFrontend: (m) => setTimeout(() => toFront?.(m), 0), on: () => () => {},
+};
+const { start } = await import('../src/backend.js');
+start(api);
+let action = null;
+const ctx = {
+  onBackendMessage: (h) => { toFront = h; return () => {}; },
+  sendToBackend: (p) => backMsg(p, 'user1'),
+  getActiveChat: () => ({ chatId: 'chat1' }),
+  events: { on: () => () => {} },
+  ui: {
+    createFloatWidget: (o) => { const r = document.createElement('div'); r.style.cssText = `position:fixed;left:40px;top:${Math.max(8, (innerHeight - o.height) / 2)}px`; document.body.append(r); let v = false; return { root: r, setVisible: (x) => { v = x; r.style.display = x ? '' : 'none'; }, isVisible: () => v, destroy() {} }; },
+    registerDrawerTab: () => { const r = document.createElement('div'); r.style.cssText = 'position:fixed;right:20px;top:20px;width:320px;max-height:90vh;overflow:auto;background:#fff;border-radius:8px'; document.body.append(r); return { root: r, setBadge() {}, onActivate: () => () => {}, destroy() {} }; },
+    registerInputBarAction: () => ({ onClick: (h) => { action = h; return () => {}; }, destroy() {} }),
+    showConfirm: async () => ({ confirmed: true }),
+  },
+};
+const { setup } = await import('../dist/frontend.js');
+setup(ctx);
+action();
+setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent === '연결하기')?.click(), 300);
+</script>
