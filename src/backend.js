@@ -176,15 +176,16 @@ export function start(api) {
     return list;
   };
   const callLLM = async (user, messages, settings) => {
-    const parameters = { temperature: settings.temperature, max_tokens: settings.maxTokens };
-    const base = { messages, parameters, userId: user, reasoning: { source: 'off' } };
+    // 추론: 고른 연결에 추론 설정이 묶여 있으면 그것을 따른다(생각 토큰 몫으로 max_tokens를 늘림). 아니면 끈다.
+    const cn = settings.connectionId ? (await connList(user)).find((x) => x.id === settings.connectionId) : null;
+    const think = !!(cn && cn.reasoning_bindings?.settings?.apiReasoning);
+    const parameters = { temperature: settings.temperature, max_tokens: settings.maxTokens + (think ? 4000 : 0) };
+    const base = { messages, parameters, userId: user, reasoning: { source: think ? 'inherit' : 'off' } };
     let res;
-    if (settings.connectionId) {
-      const cn = (await connList(user)).find((x) => x.id === settings.connectionId);
-      res = await api.generate.raw({ type: 'raw', ...base, connection_id: settings.connectionId, ...(cn?.model ? { model: cn.model } : {}) });
-    } else res = await api.generate.quiet({ type: 'quiet', ...base });
+    if (settings.connectionId) res = await api.generate.raw({ type: 'raw', ...base, connection_id: settings.connectionId, ...(cn?.model ? { model: cn.model } : {}) });
+    else res = await api.generate.quiet({ type: 'quiet', ...base });
     const text = typeof res === 'string' ? res : res?.content ?? res?.text ?? res?.choices?.[0]?.message?.content ?? '';
-    return String(text || '');
+    return String(text || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>\s*/gi, '').trim();
   };
   const cardText = (c) => {
     const parts = [c?.description, c?.personality].map((x) => stripBlocks(str(x, 6000)).replace(/<!--[\s\S]*?-->/g, '').trim()).filter(Boolean);
@@ -990,11 +991,13 @@ export function start(api) {
       });
     },
     async settings(_p, user) {
+      connCache.delete(user); // 새로 만든 연결도 보이게
       return { settings: await loadSettings(user), connections: (await connList(user)).map((x) => ({ id: x.id, name: x.name, model: x.model || '' })) };
     },
     async saveSettings({ settings }, user) {
       const s = cleanSettings({ ...(await loadSettings(user)), ...settings });
       await writeJson(SETTINGS, s, user);
+      connCache.delete(user);
       return { settings: s };
     },
     async disconnect({ chatId }, user) {

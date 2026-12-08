@@ -400,3 +400,23 @@ test('웹: 뉴스·검색·페이지·즐겨찾기·기록·주입·자동', asy
   assert.equal(asked[0].k, 'news');
   assert.match(asked[0].user, /이미 있는 헤드라인[^]*게임사 화재/);
 });
+
+test('추론: 연결에 추론이 묶여 있으면 따르고(토큰 늘림), 아니면 끈다', async () => {
+  const h = fakeHost({ replies: ['<think>음…</think>\n[뉴스 -5] 연합: 폭설 | 주의', '[뉴스 -5] 연합: 맑음'] });
+  h.api.connections.list = async () => [
+    { id: 'think1', model: 'm-think', reasoning_bindings: { settings: { apiReasoning: true, reasoningEffort: 'medium' } } },
+    { id: 'plain1', model: 'm-plain', reasoning_bindings: null },
+  ];
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  await h.ask('saveSettings', { settings: { connectionId: 'think1' } });
+  await h.ask('newsRefresh', { chatId: 'chat1' });
+  const wait = async (pred) => { for (let i = 0; i < 200; i++) { const x = await h.ask('state', { chatId: 'chat1' }); if (pred(x)) return x; await new Promise((r) => setTimeout(r, 5)); } throw new Error('시간 초과'); };
+  let s = await wait((x) => x.web.news.length === 1 && !x.snsBusy.length);
+  assert.equal(s.web.news[0].title, '폭설');
+  assert.deepEqual([h.calls[0].reasoning, h.calls[0].connection_id, h.calls[0].model, h.calls[0].parameters.max_tokens], [{ source: 'inherit' }, 'think1', 'm-think', 1200 + 4000]);
+  await h.ask('saveSettings', { settings: { connectionId: 'plain1' } });
+  await h.ask('newsRefresh', { chatId: 'chat1' });
+  s = await wait((x) => x.web.news.length === 2 && !x.snsBusy.length);
+  assert.deepEqual([h.calls[1].reasoning, h.calls[1].parameters.max_tokens], [{ source: 'off' }, 1200]);
+});
