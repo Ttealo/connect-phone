@@ -23,6 +23,7 @@ const api = {
   generate: { quiet: async (req) => { const sys = req.messages[0].content; await new Promise((r) => setTimeout(r, 600));
     if (/SNS 피드를 채운다/.test(sys)) return { content: '[글 -40] 콜백: 마감 3개 끝냈다 오늘은 판 안 연다\n#살려줘 #개발자\n[사진] 모니터 세 대에 켜진 코드 화면과 식은 커피\n[좋아요] 23\n[댓글] 망고: 거짓말 ㅋㅋ 이따 열 거잖아\n[글 -12] 동네빵집: 오늘 마지막 소금빵 4개 남았어요 🥐\n[사진] 진열대 위 소금빵\n[좋아요] 41' };
     if (/방금 올린 글/.test(sys)) return { content: '[좋아요] 8\n[댓글] 콜백: 이 시간에 그걸 먹냐' };
+    if (/먼저 연락할지/.test(sys)) return { content: 'DM 콜백: 야 아직 안 자지\nDM 콜백: 내일 세션 시간 바뀜' };
     if (/댓글을 달았다/.test(sys)) return { content: '[댓글] 콜백: ㅇㅇ 고맙다' };
     return { content: '[+1] 콜백: 늦었네\n[+0] 콜백: 판 다 식었다' }; }, raw: async () => ({ content: '(답 없음)' }) },
   registerInterceptor: () => () => {}, registerMessageContentProcessor: () => {},

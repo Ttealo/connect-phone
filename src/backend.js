@@ -3,6 +3,7 @@ import {
   parseReply, buildReplyMessages, buildInjection, organizeTargets, buildOrganizeMessages, parseNotes, recentStoryText, stripBlocks,
   hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle,
   cleanTheme, buildSnsView, parseFeed, parseReactions, buildFeedMessages, buildReactMessages, snsAuthor, cleanPost,
+  cleanCfg, updateCrowd, buildProactiveMessages, parseBlock, isMeName, findServer, snsCast,
 } from './core.js';
 
 // 커넥트폰 백엔드. 2026-12-08 Claude.
@@ -148,6 +149,8 @@ export function start(api) {
       memory: { notes: c.phone.memory.notes, pending: c.phone.msgs.filter((m) => m.seq > c.phone.memory.upto).length, at: c.phone.memory.at },
       storyBlocks: c.fold.blocks,
       theme: c.phone.theme,
+      cfg: c.phone.cfg,
+      crowd: c.phone.sns.crowd.filter((k) => !c.phone.people[`x:${k.name}`] && !findPerson(c.phone, k.name)).reverse(),
       sns: c.sns.slice(0, 150).map(({ id, from, text, photo, likes, liked, comments, at, src }) => ({ id, from, text, photo, likes, liked, comments: comments.slice(-60), at, src })),
       snsBusy: [...(snsBusy.get(`${user}:${c.chat.id}`) || [])],
       settings,
@@ -214,7 +217,7 @@ export function start(api) {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
-    const cards = await cardsFor(c, castIds(c), user);
+    const cards = await cardsFor(c, snsCast(c.view).map((x) => x.id).filter((id) => c.phone.people[id]?.characterId || c.phone.people[id]?.note), user);
     const text = await callLLM(user, buildFeedMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings);
     const posts = parseFeed(text);
     if (!posts.length) { log('info', `피드 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
@@ -223,15 +226,20 @@ export function start(api) {
       const phone = cc.phone;
       const now = cc.clock.min;
       const pos = { after: cc.fold.ids[cc.fold.ids.length - 1] || '', afterIdx: cc.fold.ids.length - 1 };
+      const ok = (id, name) => id && id !== 'me' && !phone.cfg.hidden.includes(name) && (phone.cfg.crowd > 0 || !id.startsWith('x:') || phone.people[id]);
+      const seen = [];
       for (const p of posts.sort((a, b) => b.ago - a.ago)) {
         const from = snsAuthor(cc.view, phone, p.name, cc.personaName);
-        if (!from || from === 'me') continue;
+        if (!ok(from, p.name)) continue;
+        if (from.startsWith('x:') && !phone.people[from]) seen.push(p.name);
         const at = now != null ? now - p.ago : null;
-        const comments = p.comments.map((k, i) => ({ from: snsAuthor(cc.view, phone, k.name, cc.personaName), text: k.text, at: at != null ? Math.min(now, at + 3 * (i + 1)) : null })).filter((k) => k.from && k.from !== 'me');
+        const comments = p.comments.map((k, i) => ({ name: k.name, from: snsAuthor(cc.view, phone, k.name, cc.personaName), text: k.text, at: at != null ? Math.min(now, at + 3 * (i + 1)) : null })).filter((k) => ok(k.from, k.name));
+        for (const k of comments) if (k.from.startsWith('x:') && !phone.people[k.from]) seen.push(k.name);
         phone.seq += 1;
         const post = cleanPost({ from, text: p.text, photo: p.photo, likes: p.likes ?? Math.max(comments.length, Math.round(Math.random() * 30)), comments, at, ...pos, seq: phone.seq, ts: Date.now() });
         if (post) phone.sns.posts.push(post);
       }
+      updateCrowd(phone, [...new Set(seen)]);
       phone.sns.refreshedAt = Date.now();
       await savePhone(phone, user);
     });
@@ -258,6 +266,67 @@ export function start(api) {
       await savePhone(cc.phone, user);
     });
   });
+  // ── 선톡: 누가 먼저 연락할지 모델에게 묻고, 연락이 오면 폰 메시지로 넣는다(시계는 그대로) ──
+  const proactive = (chatId, user, since) => snsJob(chatId, user, 'dm', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) return;
+    const ids = Object.values(c.view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0).sort((a, b) => b.activity - a.activity).map((p) => p.id);
+    if (!ids.length) return;
+    const cards = await cardsFor(c, ids, user);
+    const text = await callLLM(user, buildProactiveMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, since }), settings);
+    if (/^\s*\(?\s*없음\s*\)?\s*$/.test(text.trim())) return;
+    const lines = parseBlock(text).filter((x) => x.k === 'msg');
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const phone = cc.phone;
+      const pool = { people: Object.fromEntries(ids.map((id) => [id, cc.view.people[id]]).filter(([, x]) => x)) };
+      const pos = { after: cc.fold.ids[cc.fold.ids.length - 1] || '', afterIdx: cc.fold.ids.length - 1 };
+      let n = 0;
+      for (const l of lines.slice(0, 6)) {
+        if (isMeName(phone, l.from, cc.personaName) || (l.to && !isMeName(phone, l.to, cc.personaName))) continue;
+        const who = findPerson(pool, l.from);
+        if (!who) continue;
+        let thread;
+        if (l.kind === 'ch') {
+          const sv = findServer(phone, l.server);
+          const ch = sv?.channels.find((x) => x.kind === 'text' && x.name === l.channel.replace(/\s+/g, '-'));
+          if (!sv || !ch || !sv.members.includes(who.id)) continue;
+          thread = threadKey.ch(sv.id, ch.id);
+        } else thread = l.kind === 'sms' ? threadKey.sms(who.id) : threadKey.dm(who.id);
+        phone.seq += 1;
+        phone.msgs.push({ id: rid('m'), thread, from: who.id, text: l.text.slice(0, 2000), at: cc.clock.min, ...pos, seq: phone.seq, ts: Date.now() });
+        n++;
+      }
+      if (n) await savePhone(phone, user);
+    });
+  });
+  // 자동: 이야기 시간이 설정만큼 흐르면 피드 갱신·선톡 살피기(본편 응답이 끝날 때, 시간 굴리기·맞추기 뒤)
+  const DM_CHANCE = [0, 0.35, 0.6, 0.9];
+  const ticking = new Map();
+  const autoTick = async (chatId, user) => {
+    const k = `${user}:${chatId}`;
+    if (ticking.has(k)) return { skipped: true }; // 이미 살피는 중
+    ticking.set(k, true);
+    let due = { sns: false, dm: 0 };
+    try { await serial(user, async () => {
+      const c = await ctxOf(chatId, user);
+      if (!c.phone || !c.clock.known) return;
+      const { cfg, auto } = c.phone;
+      const now = c.clock.min;
+      let changed = false;
+      // 처음이거나 시간이 되돌아갔으면(스와이프 등) 기준만 새로 잡는다
+      if (auto.snsAt == null || now < auto.snsAt) { auto.snsAt = now; changed = true; }
+      else if (cfg.snsAuto && now - auto.snsAt >= cfg.snsEvery * 60) { auto.snsAt = now; due.sns = true; changed = true; }
+      if (auto.dmAt == null || now < auto.dmAt) { auto.dmAt = now; changed = true; }
+      else if (cfg.dm && now - auto.dmAt >= cfg.dmGap) { due.dm = now - auto.dmAt; auto.dmAt = now; changed = true; if (Math.random() >= DM_CHANCE[cfg.dmFreq]) due.dm = 0; }
+      if (changed) await savePhone(c.phone, user);
+    }); } finally { ticking.delete(k); }
+    if (due.sns) snsRefresh(chatId, user);
+    if (due.dm) proactive(chatId, user, due.dm);
+    return due;
+  };
+
   // 글 찾기: 폰 글이면 그 글, 본편 글이면 meta(없으면 만듦)
   const snsTarget = (c, postId) => {
     if (String(postId).startsWith('s:')) {
@@ -470,7 +539,7 @@ export function start(api) {
         logAdd(c.phone, c.fold, m, '시간 굴리기');
         await savePhone(c.phone, user);
         return publicState(await ctxOf(chatId, user), user);
-      });
+      }).then((r) => { autoTick(chatId, user).catch(() => {}); return r; });
     },
     async setClock({ chatId, time, place }, user) {
       return serial(user, async () => {
@@ -485,7 +554,7 @@ export function start(api) {
         logSet(c.phone, c.fold, patch);
         await savePhone(c.phone, user);
         return publicState(await ctxOf(chatId, user), user);
-      });
+      }).then((r) => { autoTick(chatId, user).catch(() => {}); return r; });
     },
     async organize({ chatId }, user) {
       const settings = await loadSettings(user);
@@ -560,6 +629,33 @@ export function start(api) {
       });
       snsReact(chatId, user, postId, 'comment');
       return r;
+    },
+    async saveCfg({ chatId, cfg }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        c.phone.cfg = cleanCfg({ ...c.phone.cfg, ...cfg });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async hideCrowd({ chatId, name, unhide }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const n = str(name, 40).trim();
+        c.phone.cfg.hidden = unhide ? c.phone.cfg.hidden.filter((x) => x !== n) : [...c.phone.cfg.hidden, n];
+        c.phone.cfg = cleanCfg(c.phone.cfg);
+        c.phone.sns.crowd = c.phone.sns.crowd.filter((k) => k.name !== n);
+        if (!unhide) c.phone.sns.posts = c.phone.sns.posts.filter((p) => p.from !== `x:${n}`);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async nudge({ chatId }, user) {
+      const c = await ctxOf(chatId, user);
+      if (!c.phone) throw new Error('폰이 없습니다.');
+      proactive(chatId, user, Math.max(0, c.clock.min != null && c.phone.auto.dmAt != null ? c.clock.min - c.phone.auto.dmAt : 0));
+      return { started: true };
     },
     async snsRefresh({ chatId }, user) {
       snsRefresh(chatId, user);
@@ -651,6 +747,10 @@ export function start(api) {
       offs.push(api.on(ev, (payload, userId) => {
         const chatId = payload?.chatId || payload?.chat_id || payload?.message?.chat_id;
         if (userId && chatId) push(userId, chatId);
+        // 본편 응답이 끝났을 때만(오류·대리 입력 제외). 우리 생성(quiet·raw)은 chatId가 없어 여기 오지 않는다.
+        if (ev === 'GENERATION_ENDED' && userId && validChat(chatId) && payload?.messageId && !payload?.error && !['impersonate', 'quiet'].includes(payload?.generationType)) {
+          api.userStorage.exists(phonePath(chatId), userId).then((has) => { if (has) return autoTick(chatId, userId); }).catch((e) => log('warn', `자동 처리 실패 — ${e?.message || e}`));
+        }
       }));
     } catch {}
   }

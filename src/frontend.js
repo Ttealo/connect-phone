@@ -1,4 +1,4 @@
-import { STATUSES, PALETTE, splitThread, threadKey, fmtHM, fmtDay, fmtFull, dayKey, colorOf } from './core.js';
+import { STATUSES, PALETTE, ACTIVITY, splitThread, threadKey, fmtHM, fmtDay, fmtFull, dayKey, colorOf } from './core.js';
 
 // 커넥트폰 화면. 2026-12-08 Claude.
 // 폰 창: 넓은 화면은 떠 있는 폰(createFloatWidget), 좁은 화면은 앱 화면 전체(mountApp), 안 되면 오른쪽 붙이기(dock).
@@ -212,6 +212,11 @@ const CSS = `
 .cp-stats{display:flex;gap:14px;font-size:12px;color:#5b6075}
 .cp-stats b{color:#1d2140}
 .cp-fab{position:absolute;right:16px;bottom:16px;width:50px;height:50px;border-radius:50%!important;background:linear-gradient(160deg,var(--sq1),var(--acc))!important;color:#fff!important;display:flex!important;align-items:center;justify-content:center;box-shadow:0 6px 16px #0004;z-index:3}
+.cp-root .cp-banner-n{position:absolute;left:8px;right:8px;top:6px;z-index:9;background:#fffffff2;color:#1d2140;border-radius:16px;padding:9px 12px;display:flex;gap:9px;align-items:center;box-shadow:0 8px 24px #0005;text-align:left;animation:cp-drop .25s ease-out}
+.cp-banner-n .cp-sub{font-size:12px;color:#5b6075;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+@keyframes cp-drop{from{transform:translateY(-20px);opacity:0}to{transform:none;opacity:1}}
+.cp-tier{font-size:10px;border-radius:4px;padding:0 4px;margin-left:5px;vertical-align:1px;background:#4e5058;color:#fff}
+.cp-tier.main{background:var(--acc)}
 .cp-big{font-size:54px;font-weight:300;color:#fff;letter-spacing:-1px;line-height:1}
 .cp-date{color:#e3e5e8;font-size:14px;margin-top:6px}
 .cp-place{color:#c9cdfb;font-size:12px;margin-top:4px}
@@ -329,12 +334,28 @@ export function setup(ctx) {
     if (!id) { S.d = null; render(); drawer.render(); return; }
     S.loading = true;
     try {
+      const before = S.d?.connected && S.d.chatId === id ? new Set(Object.values(S.d.threads).flat().map((m) => m.id)) : null;
       S.d = (await ask('state', { chatId: id, create }));
+      if (before && S.d?.connected) notifyNew(before);
       S.error = '';
     } catch (e) { S.error = e.message; }
     S.loading = false;
     render();
     drawer.render();
+  }
+  // 폰에 새로 온 메시지(답장·선톡) → 화면 위 알림. 지금 그 대화방을 보고 있으면 띄우지 않는다.
+  let bannerTimer = null;
+  function notifyNew(before) {
+    for (const [k, list] of Object.entries(S.d.threads)) {
+      const m = list.filter((x) => !before.has(x.id) && x.from !== 'me' && x.src === 'phone').pop();
+      if (!m) continue;
+      if (win?.visible() && S.screen === 'chat' && S.thread === k) continue;
+      const p = S.d.people[m.from];
+      S.banner = { thread: k, name: p?.nick || p?.name || '?', color: p?.color, text: m.text };
+      clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(() => { S.banner = null; render(); }, 6000);
+      break;
+    }
   }
   let refreshTimer = null;
   const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), 250); };
@@ -459,6 +480,10 @@ export function setup(ctx) {
   }
   function screenEl() {
     const box = el('div', { class: 'cp-screen' });
+    if (S.banner && S.d?.connected) {
+      const b = S.banner;
+      box.append(el('button', { class: 'cp-banner-n', type: 'button', onclick: () => { S.banner = null; openThread(b.thread); } }, [avatar(b.name, b.color, 32), el('div', { class: 'cp-grow' }, [el('b', { text: b.name }), el('div', { class: 'cp-sub', text: b.text })])]));
+    }
     if (S.error) box.append(el('div', { class: 'cp-err', text: S.error }));
     if (!S.chatId) { box.append(el('div', { class: 'cp-center' }, [el('div', { text: '📵', style: 'font-size:40px' }), el('div', { text: '채팅을 열면 그 채팅의 폰이 켜져요.' })])); return box; }
     if (!S.d) { box.append(el('div', { class: 'cp-center cp-mut', text: S.loading ? '불러오는 중…' : '' })); return box; }
@@ -485,7 +510,7 @@ export function setup(ctx) {
     const flat = S.d.theme?.style === 'flat';
     const phoneCount = Object.values(S.d.threads).reduce((n, t) => n + t.length, 0);
     const greet = !c.known ? '안녕하세요' : (() => { const h = Math.floor(((c.min % 1440) + 1440) % 1440 / 60); return h < 5 ? '늦은 밤이에요' : h < 11 ? '좋은 아침' : h < 17 ? '좋은 오후' : h < 21 ? '좋은 저녁' : '편안한 밤'; })();
-    const appBtn = (a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id); } }, [
+    const appBtn = (a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id, a.id === 'sns' ? { sns: { view: 'feed', id: '' } } : {}); } }, [
       el('div', { class: 'cp-ic cp-gl', style: `background:${flat ? a.bg[1] : `linear-gradient(160deg,${a.bg[0]},${a.bg[1]})`}`, html: GLYPH[a.id] }),
       el('span', { text: a.name }),
       badge[a.id] ? el('span', { class: 'cp-badge', text: String(badge[a.id]) }) : null,
@@ -597,6 +622,35 @@ export function setup(ctx) {
         ]),
       ]);
     }
+    if (v.view === 'cfg') {
+      const cfg = S.d.cfg;
+      const put = (patch) => act(() => ask('saveCfg', { chatId: S.chatId, cfg: patch }));
+      const chips = (opts, cur, key) => el('div', { class: 'cp-chips' }, opts.map(([val, name]) => el('button', { class: `cp-chip${cur === val ? ' cp-on' : ''}`, type: 'button', text: name, onclick: () => put({ [key]: val }) })));
+      const world = el('textarea', { rows: 3, value: cfg.snsWorld, placeholder: '예: 대학가 근처, 다들 TRPG·게임 얘기. 밤에 활발함.' });
+      const cast = Object.values(S.d.people).filter((x) => !x.auto);
+      return el('div', { class: 'cp-sns' }, [
+        head('SNS 설정'),
+        el('div', { class: 'cp-feed' }, [
+          el('b', { text: '분위기·세계' }),
+          world,
+          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => put({ snsWorld: world.value }) }),
+          el('b', { text: '자동 갱신 (이야기 시간 기준)' }),
+          chips([[false, '끄기'], [true, '켜기']], cfg.snsAuto, 'snsAuto'),
+          cfg.snsAuto ? chips([[1, '1시간마다'], [3, '3시간마다'], [6, '6시간마다'], [12, '12시간마다']], cfg.snsEvery, 'snsEvery') : null,
+          el('div', { class: 'cp-mut', text: '본편 응답이 끝나거나 시간을 굴렸을 때, 지난 갱신 뒤 이야기 시간이 이만큼 흘렀으면 새 글을 불러와요(모델 1회).' }),
+          el('b', { text: '군중(이름 모를 계정)' }),
+          chips([[0, '없음'], [1, '조금'], [2, '보통'], [3, '많이']], cfg.crowd, 'crowd'),
+          el('div', { class: 'cp-mut', text: '군중은 저절로 생겼다가, 한동안(갱신 6번) 안 보이면 사라져요. 마음에 들면 조연으로 올리세요.' }),
+          ...S.d.crowd.map((k) => el('div', { class: 'cp-ph' }, [avatar(k.name, colorOf(`x:${k.name}`), 28), el('div', { class: 'cp-grow' }, [el('div', { text: k.name }), el('div', { class: 'cp-mut', text: `${k.n}번 보임` })]),
+            el('button', { class: 'cp-link', type: 'button', text: '조연으로', onclick: () => act(() => ask('savePerson', { chatId: S.chatId, person: { id: `x:${k.name}`, name: k.name, activity: 2 } })) }),
+            el('button', { class: 'cp-link', type: 'button', text: '숨기기', onclick: () => act(() => ask('hideCrowd', { chatId: S.chatId, name: k.name })) })])),
+          cfg.hidden.length ? el('div', { class: 'cp-mut' }, [`숨긴 계정: `, ...cfg.hidden.map((n) => el('button', { class: 'cp-link', type: 'button', text: `${n} ✕ `, title: '다시 보이기', onclick: () => act(() => ask('hideCrowd', { chatId: S.chatId, name: n, unhide: true })) }))]) : null,
+          el('b', { text: `피드에 나오는 사람 (${cast.filter((x) => x.sns !== false && x.activity > 0).length}/${cast.length})` }),
+          ...cast.map((x) => el('div', { class: 'cp-ph' }, [avatar(x.nick || x.name, x.color, 28), el('div', { class: 'cp-grow' }, [el('span', { text: x.nick || x.name }), el('span', { class: `cp-tier ${x.tier}`, text: x.tier === 'main' ? '주연' : '조연' }), el('div', { class: 'cp-mut', text: x.sns === false ? 'SNS 안 함' : `활동: ${ACTIVITY[x.activity]}` })])])),
+          el('button', { class: 'cp-btn cp-sec', type: 'button', text: '사람 관리(활동량·조연 추가)', onclick: () => go('people') }),
+        ]),
+      ]);
+    }
     if (v.view === 'post') {
       const p = posts.find((x) => x.id === v.id);
       if (!p) return el('div', { class: 'cp-sns' }, [head('글'), el('div', { class: 'cp-center cp-mut', text: '글이 없어요(지워졌거나 본편이 바뀜).' })]);
@@ -639,7 +693,7 @@ export function setup(ctx) {
     // 피드
     snsSeen();
     return el('div', { class: 'cp-sns', style: 'position:relative' }, [
-      head('SNS', [el('button', { class: 'cp-ib', type: 'button', title: '새 글 불러오기', html: I.redo, disabled: snsBusy('feed'), onclick: () => ask('snsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); }) })]),
+      head('SNS', [el('button', { class: 'cp-ib', type: 'button', title: '새 글 불러오기', html: I.redo, disabled: snsBusy('feed'), onclick: () => ask('snsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); }) }), el('button', { class: 'cp-ib', type: 'button', title: 'SNS 설정', text: '⚙', onclick: () => snsGo('cfg') })]),
       tabs,
       el('div', { class: 'cp-feed' }, [
         snsBusy('feed') ? el('div', { class: 'cp-sbusy', text: '새 글 불러오는 중…' }) : null,
@@ -653,6 +707,7 @@ export function setup(ctx) {
   // ── 설정(테마) ──
   function setScreen() {
     const t = S.d.theme;
+    const cfgChips = (opts, cur, key) => el('div', { class: 'cp-chips' }, opts.map(([val, name]) => el('button', { class: `cp-chip${cur === val ? ' cp-on' : ''}`, type: 'button', text: name, onclick: () => act(() => ask('saveCfg', { chatId: S.chatId, cfg: { [key]: val } })) })));
     const put = (patch, asDefault = false) => act(() => ask('saveTheme', { chatId: S.chatId, theme: patch, asDefault }));
     const chips = (map, cur, key) => el('div', { class: 'cp-chips' }, Object.entries(map).map(([k, name]) => el('button', { class: `cp-chip${cur === k ? ' cp-on' : ''}`, type: 'button', text: name, onclick: () => put({ [key]: k }) })));
     const sw = (k, c) => el('button', { class: `cp-sw${t.palette === k ? ' cp-on' : ''}`, type: 'button', title: c.name, onclick: () => put({ palette: k }) }, [
@@ -672,6 +727,16 @@ export function setup(ctx) {
       el('b', { text: '테두리' }),
       chips(FRAME_NAMES, t.frame, 'frame'),
       el('button', { class: 'cp-btn cp-sec', type: 'button', text: '새 채팅 폰의 기본으로 쓰기', onclick: () => put({}, true) }),
+      el('b', { text: '선톡 (먼저 연락)', style: 'margin-top:10px' }),
+      cfgChips([[false, '끄기'], [true, '켜기']], S.d.cfg.dm, 'dm'),
+      S.d.cfg.dm ? el('div', { class: 'cp-col' }, [
+        el('div', { class: 'cp-mut', text: '얼마나 자주' }),
+        cfgChips([[1, '드물게'], [2, '가끔'], [3, '자주']], S.d.cfg.dmFreq, 'dmFreq'),
+        el('div', { class: 'cp-mut', text: '이야기 시간 몇 분마다 살펴볼지' }),
+        cfgChips([[30, '30분'], [60, '1시간'], [180, '3시간'], [360, '6시간']], S.d.cfg.dmGap, 'dmGap'),
+      ]) : null,
+      el('div', { class: 'cp-mut', text: '본편 응답이 끝나거나 시간을 굴렸을 때, 그만큼 시간이 흘렀으면 누가 먼저 연락할지 모델이 정해요(모델 1회). 활동량 "안 함"인 사람은 연락하지 않고, 본편 장면에 같이 있는 사람도 연락하지 않아요.' }),
+      el('button', { class: 'cp-btn cp-sec', type: 'button', text: '지금 누가 연락할지 보기', onclick: () => act(async () => { await ask('nudge', { chatId: S.chatId }); }) }),
     ])]);
   }
 
@@ -934,35 +999,58 @@ export function setup(ctx) {
     if (e) {
       const box = el('div', { class: 'cp-pad cp-col' });
       const inp = (k, ph = '') => el('input', { value: e[k] || '', placeholder: ph, oninput: (ev) => { e[k] = ev.target.value; } });
-      const note = el('textarea', { rows: 3, value: e.note || '', placeholder: '답장 생성 때 참고할 짧은 설명(성격·관계·말투)', oninput: (ev) => { e.note = ev.target.value; } });
+      const area = (k, ph, rows = 3) => el('textarea', { rows, value: e[k] || '', placeholder: ph, oninput: (ev) => { e[k] = ev.target.value; } });
+      const actBox = el('div', { class: 'cp-chips' });
+      const drawAct = () => actBox.replaceChildren(...ACTIVITY.map((name, i) => el('button', { class: `cp-chip${e.activity === i ? ' cp-on' : ''}`, type: 'button', text: name, onclick: () => { e.activity = i; drawAct(); } })));
+      drawAct();
+      const snsBox = el('input', { type: 'checkbox', checked: e.sns !== false, onchange: (ev) => { e.sns = ev.target.checked; } });
+      const main = String(e.id || '').startsWith('c:');
       box.append(
-        el('b', { text: e.id ? '사람 고치기' : '사람 추가' }),
-        el('label', { class: 'cp-f' }, ['이름', inp('name')]),
+        el('b', { text: e.id ? `${main ? '주연' : '조연·NPC'} 고치기` : '조연·NPC 추가' }),
+        el('div', { class: 'cp-mut', text: main ? '채팅 캐릭터(주연)는 카드 내용을 그대로 써요. 여기서는 폰에서의 모습만 정해요.' : '카드가 없는 인물이라 메모가 곧 설정이에요. 짧게: 관계·성격·말투.' }),
+        main ? null : el('label', { class: 'cp-f' }, ['이름', inp('name')]),
         el('label', { class: 'cp-f' }, ['메신저 닉네임', inp('nick')]),
-        el('label', { class: 'cp-f' }, ['메모', note]),
+        el('label', { class: 'cp-f' }, ['메모(성격·관계·말투)', area('note', '예: 같은 서버 플레이어. 고양이 집사, ㅋㅋ 많이 씀, 콜백을 놀림')]),
+        el('label', { class: 'cp-f' }, ['활동량 — SNS 글·선톡이 얼마나 잦은지', actBox]),
+        el('label', { class: 'cp-row', style: 'font-size:13px' }, [snsBox, 'SNS 계정 있음']),
+        el('label', { class: 'cp-f' }, ['SNS 핸들(@ 없이)', inp('handle', 'mango_cat')]),
+        el('label', { class: 'cp-f' }, ['SNS 소개', area('bio', '프로필에 보이는 한 줄', 2)]),
         el('div', { class: 'cp-row' }, [
-          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note } }); S.edit = null; return r; }) }),
+          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note, activity: e.activity, sns: e.sns !== false, handle: e.handle, bio: e.bio } }); S.edit = null; return r; }) }),
           el('button', { class: 'cp-btn cp-sec', type: 'button', text: '취소', onclick: () => { S.edit = null; render(); } }),
-          e.id && !e.id.startsWith('c:') && !e.id.startsWith('x:') ? el('button', { class: 'cp-btn cp-danger', type: 'button', text: '삭제', onclick: async () => { if (await confirmBox(`「${e.name}」을(를) 지울까요? 주고받은 메시지는 남아요.`)) act(async () => { const r = await ask('deletePerson', { chatId: S.chatId, personId: e.id }); S.edit = null; return r; }); } }) : null,
+          e.id && !main && !e.id.startsWith('x:') ? el('button', { class: 'cp-btn cp-danger', type: 'button', text: '삭제', onclick: async () => { if (await confirmBox(`「${e.name}」을(를) 지울까요? 주고받은 메시지는 남아요.`)) act(async () => { const r = await ask('deletePerson', { chatId: S.chatId, personId: e.id }); S.edit = null; return r; }); } }) : null,
         ]),
       );
       sc.append(box);
     } else {
-      sc.append(el('div', { class: 'cp-pad' }, [el('button', { class: 'cp-btn', type: 'button', text: '＋ 사람 추가', onclick: () => { S.edit = { kind: 'person', name: '', nick: '', note: '' }; render(); } })]));
-      const groups = [['채팅 캐릭터', (id) => id.startsWith('c:')], ['폰 전용 인물', (id) => id.startsWith('n:')], ['본편에서 나온 사람', (id) => id.startsWith('x:')]];
+      sc.append(el('div', { class: 'cp-pad cp-col' }, [
+        el('button', { class: 'cp-btn', type: 'button', text: '＋ 조연·NPC 추가', onclick: () => { S.edit = { kind: 'person', name: '', nick: '', note: '', activity: 2, sns: true }; render(); } }),
+        el('div', { class: 'cp-mut', text: '주연 = 채팅 캐릭터 · 조연 = 직접 넣은 인물(카드 없이 메모로) · 군중 = SNS에 저절로 나타났다 사라지는 계정' }),
+      ]));
+      const row = (id, p) => el('div', { class: 'cp-item' }, [
+        avatar(p.nick || p.name, p.color, 32, statusOf(id)),
+        el('div', { class: 'cp-grow' }, [
+          el('div', {}, [p.nick !== p.name ? `${p.nick} (${p.name})` : p.name, p.auto ? null : el('span', { class: `cp-tier ${p.tier}`, text: `${p.tier === 'main' ? '주연' : '조연'} · ${ACTIVITY[p.activity ?? 2]}` })]),
+          p.note ? el('div', { class: 'cp-sub', text: p.note }) : null,
+        ]),
+        el('button', { class: 'cp-link', type: 'button', text: 'DM', onclick: () => openThread(threadKey.dm(id)) }),
+        el('button', { class: 'cp-link', type: 'button', text: p.auto ? '조연으로' : '고치기', onclick: () => { S.edit = { kind: 'person', id, name: p.name, nick: p.nick, note: p.note, activity: p.activity ?? 2, sns: p.sns !== false, handle: p.handle, bio: p.bio }; render(); } }),
+      ]);
+      const groups = [['주연 — 채팅 캐릭터', (id, p) => id.startsWith('c:')], ['조연·NPC', (id, p) => !id.startsWith('c:') && !p.auto], ['본편에서 나온 사람', (id, p) => p.auto]];
       for (const [label, pred] of groups) {
-        const ids = Object.keys(S.d.people).filter(pred);
+        const ids = Object.keys(S.d.people).filter((id) => pred(id, S.d.people[id]));
         if (!ids.length) continue;
         sc.append(el('div', { class: 'cp-cat', text: label }));
-        for (const id of ids) {
-          const p = S.d.people[id];
-          sc.append(el('div', { class: 'cp-item' }, [
-            avatar(p.nick || p.name, p.color, 32, statusOf(id)),
-            el('div', { class: 'cp-grow' }, [el('div', { text: p.nick !== p.name ? `${p.nick} (${p.name})` : p.name }), p.note ? el('div', { class: 'cp-sub', text: p.note }) : null]),
-            el('button', { class: 'cp-link', type: 'button', text: 'DM', onclick: () => openThread(threadKey.dm(id)) }),
-            el('button', { class: 'cp-link', type: 'button', text: '고치기', onclick: () => { S.edit = { kind: 'person', id, name: p.name, nick: p.nick, note: p.note }; render(); } }),
-          ]));
-        }
+        for (const id of ids) sc.append(row(id, S.d.people[id]));
+      }
+      if (S.d.crowd?.length) {
+        sc.append(el('div', { class: 'cp-cat', text: '군중 — 최근 SNS에 보인 계정' }));
+        for (const k of S.d.crowd) sc.append(el('div', { class: 'cp-item' }, [
+          avatar(k.name, colorOf(`x:${k.name}`), 32),
+          el('div', { class: 'cp-grow' }, [el('div', { text: k.name }), el('div', { class: 'cp-sub', text: `${k.n}번 보임 · 한동안 안 보이면 사라짐` })]),
+          el('button', { class: 'cp-link', type: 'button', text: '조연으로', onclick: () => act(() => ask('savePerson', { chatId: S.chatId, person: { id: `x:${k.name}`, name: k.name, activity: 2 } })) }),
+          el('button', { class: 'cp-link', type: 'button', text: '숨기기', onclick: () => act(() => ask('hideCrowd', { chatId: S.chatId, name: k.name })) }),
+        ]));
       }
     }
     return el('div', { class: 'cp-list' }, [el('div', { class: 'cp-lh', text: '사람' }), sc]);
@@ -982,7 +1070,7 @@ export function setup(ctx) {
   const drawer = {
     render() {
       const r = drawerBox;
-      try { const n = S.d?.connected ? unreadWhere(() => true) : 0; tab.setBadge?.(n ? String(n) : null); } catch {}
+      try { const n = S.d?.connected ? unreadWhere(() => true) + snsUnread() : 0; tab.setBadge?.(n ? String(n) : null); } catch {}
       const d = S.d;
       const s = D.settings || d?.settings;
       const dact = async (fn) => { D.busy = true; drawer.render(); try { await fn(); D.msg = ''; } catch (e) { D.msg = e.message; } D.busy = false; drawer.render(); };

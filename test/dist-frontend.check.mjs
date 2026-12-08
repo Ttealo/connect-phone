@@ -130,7 +130,7 @@ ok(/어서 와 망고/.test(text()), '채널: 여러 명 채널 답장');
 // 서랍 탭
 ok(/연결됨/.test(tabRoot.textContent) && /설정 \(모든 채팅 공통\)/.test(tabRoot.textContent), '서랍: 연결 상태·설정');
 const pv = [...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '지금 보기');
-pv.dispatchEvent(new window.Event('click')); await wait(60);
+pv.dispatchEvent(new window.Event('click')); await wait(300);
 ok(/<connect_phone>/.test(tabRoot.textContent) && /새벽 세 시 길드 #잡담/.test(tabRoot.textContent), '서랍: 본편에 넣는 글 보기');
 // 설정(테마)
 click('.cp-homebar button', '홈'); await wait(20);
@@ -152,5 +152,24 @@ const sta = root().querySelector('.cp-feed textarea');
 sta.value = '오늘도 밤샘'; sta.dispatchEvent(new window.Event('input'));
 click('.cp-btn', '올리기'); await wait(700);
 ok(/오늘도 밤샘/.test(text()) && /자라/.test(text()), 'SNS: 내 글 올리고 댓글 반응');
+// SNS 설정
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', 'SNS'); await wait(30);
+click('.cp-sh button', 'SNS 설정'); await wait(30);
+ok(/분위기·세계/.test(text()) && /군중/.test(text()) && /자동 갱신/.test(text()) && /피드에 나오는 사람/.test(text()), 'SNS 설정: 세계·군중·자동 갱신·사람');
+// 사람: 조연 추가
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', '사람'); await wait(20);
+ok(/주연 — 채팅 캐릭터/.test(text()) && /주연 · 자주/.test(text()), '사람: 주연 표시·활동량');
+click('.cp-btn', '조연·NPC 추가'); await wait(20);
+const pn = [...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('이름')).querySelector('input');
+pn.value = '편의점 사장'; pn.dispatchEvent(new window.Event('input'));
+click('.cp-chip', '드물게');
+click('.cp-btn', '저장'); await wait(80);
+ok(/편의점 사장/.test(text()) && /조연 · 드물게/.test(text()), '사람: 조연 추가(활동 드물게)');
+// 설정: 선톡
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', '설정'); await wait(20);
+ok(/선톡/.test(text()) && /30분/.test(text()) && /지금 누가 연락할지 보기/.test(text()), '설정: 선톡 빈도·간격');
 teardown?.();
 console.log(`화면 점검 ${n}개 통과`);

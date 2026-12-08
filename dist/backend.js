@@ -249,8 +249,31 @@ export function cleanPerson(p = {}) {
     color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : colorOf(name),
     characterId: str(p.characterId, 80),
     note: str(p.note, 400),
+    // 주연 = 채팅 캐릭터(c:), 나머지는 조연·NPC
+    tier: String(p.id || '').startsWith('c:') ? 'main' : 'npc',
+    // 활동량: 0 안 함 · 1 드물게 · 2 가끔 · 3 자주 (SNS 글·선톡에 쓰임)
+    activity: clampInt(p.activity, 0, 3, String(p.id || '').startsWith('c:') ? 3 : 2),
+    sns: p.sns !== false,
+    handle: str(p.handle, 32).replace(/[^\w.가-힣-]/g, ''),
+    bio: str(p.bio, 300),
   };
 }
+export const ACTIVITY = ['안 함', '드물게', '가끔', '자주'];
+// ── 폰마다 설정(캐릭터·세계에 맞게) ──
+export function cleanCfg(c = {}) {
+  const r = c && typeof c === 'object' ? c : {};
+  return {
+    snsWorld: str(r.snsWorld, 600),            // 이 SNS의 분위기·세계(예: 대학가, 게임 커뮤니티)
+    crowd: clampInt(r.crowd, 0, 3, 2),          // 군중(모르는 계정) 양: 0 없음 ~ 3 많이
+    snsAuto: r.snsAuto !== false,               // 이야기 시간이 흐르면 피드 자동 갱신
+    snsEvery: clampInt(r.snsEvery, 1, 24, 3),   // 이야기 시간 몇 시간마다
+    dm: r.dm !== false,                         // 선톡(먼저 연락)
+    dmFreq: clampInt(r.dmFreq, 1, 3, 2),        // 1 드물게 · 2 가끔 · 3 자주
+    dmGap: clampInt(r.dmGap, 15, 720, 60),      // 이야기 시간 몇 분마다 한 번 살펴봄
+    hidden: [...new Set((Array.isArray(r.hidden) ? r.hidden : []).map((x) => str(x, 40).trim()).filter(Boolean))].slice(-100), // 숨긴 군중 이름
+  };
+}
+const cleanAuto = (a = {}) => ({ snsAt: Number.isFinite(a?.snsAt) ? a.snsAt : null, dmAt: Number.isFinite(a?.dmAt) ? a.dmAt : null });
 export function cleanServer(s = {}) {
   const name = str(s.name, 40).trim();
   if (!name) return null;
@@ -303,7 +326,10 @@ export function cleanSns(r = {}) {
   const x = r && typeof r === 'object' ? r : {};
   const meta = {};
   for (const [k, v] of Object.entries(x.meta || {}).slice(-500)) if (/^s:/.test(k)) meta[str(k, 120)] = cleanMeta(v);
-  return { posts: (Array.isArray(x.posts) ? x.posts : []).map(cleanPost).filter(Boolean).slice(-600), meta, refreshedAt: Number(x.refreshedAt) || 0 };
+  const crowd = (Array.isArray(x.crowd) ? x.crowd : []).filter((k) => k && typeof k.name === 'string' && k.name.trim()).map((k) => ({
+    name: str(k.name, 40).trim(), vibe: str(k.vibe, 80), last: clampInt(k.last, 0, 1e9, 0), n: clampInt(k.n, 0, 1e9, 1),
+  })).slice(-40);
+  return { posts: (Array.isArray(x.posts) ? x.posts : []).map(cleanPost).filter(Boolean).slice(-600), meta, refreshedAt: Number(x.refreshedAt) || 0, count: clampInt(x.count, 0, 1e9, 0), crowd };
 }
 
 export function cleanPhone(raw, chatId = '') {
@@ -331,6 +357,8 @@ export function cleanPhone(raw, chatId = '') {
       why: str(e.why, 60), ts: Number(e.ts) || 0,
     })).slice(-400),
     theme: cleanTheme(r.theme),
+    cfg: cleanCfg(r.cfg),
+    auto: cleanAuto(r.auto),
     sns: cleanSns(r.sns),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
     seq,
@@ -489,6 +517,20 @@ export function threadTitle(view, key) {
 export const nameOf = (view, phone, id) => (id === 'me' ? phone.me.nick : view.people[id]?.nick || view.people[id]?.name || '?');
 
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
+// 새로고침 뒤 군중 목록: 이번에 나온 모르는 계정은 올리고, 6번 넘게 안 나온 계정은 사라진다
+export function updateCrowd(phone, names) {
+  const sns = phone.sns;
+  sns.count += 1;
+  for (const name of names) {
+    const hit = sns.crowd.find((k) => k.name === name);
+    if (hit) { hit.last = sns.count; hit.n += 1; } else sns.crowd.push({ name, vibe: '', last: sns.count, n: 1 });
+  }
+  sns.crowd = sns.crowd.filter((k) => sns.count - k.last <= 6 && !phone.cfg.hidden.includes(k.name) && !findPerson(phone, k.name)).slice(-40);
+}
+// 피드에 나올 수 있는 사람(활동 0·SNS 끔 제외), 활동량 순
+export function snsCast(view) {
+  return Object.values(view.people).filter((p) => !p.auto && p.sns !== false && (p.activity ?? 2) > 0).sort((a, b) => (b.activity ?? 2) - (a.activity ?? 2));
+}
 // ── SNS 보기 ──
 // 작성자 이름 → id. 나면 'me', 아는 사람이면 그 id, 아니면 'x:이름'(피드에서만 보이는 계정, 사람 목록에 넣지 않음)
 export function snsAuthor(view, phone, name, personaName = '') {
@@ -565,20 +607,28 @@ const SNS_RULES = [
   '- 폰 주인의 글·댓글은 쓰지 않는다.',
 ];
 export function buildFeedMessages({ view, phone, cards, recentStory, clock, personaName, feed }) {
-  const known = Object.values(view.people).filter((p) => !p.auto).map((p) => p.name);
+  const cfg = phone.cfg;
+  const cast = snsCast(view);
+  const byAct = [3, 2, 1].map((a) => [ACTIVITY[a], cast.filter((p) => (p.activity ?? 2) === a).map((p) => `${p.name}${p.handle ? `(@${p.handle})` : ''}${p.tier === 'npc' ? '·조연' : ''}`)]).filter(([, l]) => l.length);
+  const crowdMax = [0, 1, 2, 3][cfg.crowd];
+  const crowdNow = phone.sns.crowd.slice(-12).map((k) => k.name);
   const sys = [
-    `너는 ${phone.me.nick}(${personaName || phone.me.name})의 폰 속 SNS 피드를 채운다. 폰 주인이 팔로우하는 사람들의 새 글 2~4개를 쓴다.`,
-    `올릴 수 있는 사람: ${known.join(', ') || '(없음)'}. 그 밖에 자연스러우면 동네 가게·지인 같은 계정 1개까지.`,
+    `너는 ${phone.me.nick}(${personaName || phone.me.name})의 폰 속 SNS 피드를 채운다. 폰 주인이 팔로우하는 사람들의 새 글을 쓴다.`,
+    cfg.snsWorld ? `이 SNS의 분위기·세계: ${cfg.snsWorld}` : '',
+    `올릴 수 있는 사람(활동량 순 — 자주일수록 더 자주 올린다): ${byAct.map(([k, l]) => `[${k}] ${l.join(', ')}`).join(' / ') || '(없음)'}`,
+    crowdMax ? `군중(이름 모를 계정 — 동네 가게·학교 사람·지나가는 유저 등): 글 최대 ${crowdMax}개, 댓글에도 낄 수 있다. 최근 보인 군중: ${crowdNow.join(', ') || '(없음)'} — 다시 나와도 되고 새로 만들어도 된다.` : '군중(이름 모를 계정)은 쓰지 않는다. 위 사람만.',
+    `이번에 새 글 ${Math.max(1, Math.min(4, cast.length))}~${Math.max(2, Math.min(5, cast.length + crowdMax))}개. 위 사람이 아무도 안 올릴 시간이면 적게.`,
     '',
     '출력 형식 — 이 줄들만 쓴다:',
     '[글 -분] 이름: 본문      (-분 = 지금으로부터 몇 분 전에 올렸는지. 0~600)',
     '[사진] 사진 설명          (사진이 있으면, 한 줄)',
     '[좋아요] 숫자',
-    '[댓글] 이름: 댓글         (0~3개, 올릴 수 있는 사람 또는 그 글을 볼 만한 사람)',
+    '[댓글] 이름: 댓글         (0~3개)',
     '',
     ...SNS_RULES,
     '- 지금 시각과 각자의 생활·본편 상황에 맞는 글을 쓴다. 이미 피드에 있는 글을 되풀이하지 않는다.',
-  ].join('\n');
+    '- 조연은 카드가 없으니 이름·메모에 맞게 가볍게. 군중은 성격을 일관되게(같은 이름이면 같은 사람).',
+  ].filter((x) => x !== '').join('\n');
   const ctx = [
     `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
     cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
@@ -610,6 +660,43 @@ export function buildReactMessages({ view, phone, cards, recentStory, clock, per
     recentStory ? `[본편 최근 장면 — 참고용]\n${recentStory}` : '',
     `[글] ${snsPostLine(view, phone, post, { comments: 0 })}`,
     post.comments.length ? `[댓글 지금까지]\n${post.comments.slice(-12).map((c) => `${snsName(view, phone, c.from)}: ${c.text}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
+}
+
+// ── 선톡(먼저 연락) ──
+// 후보: 활동 1 이상인 사람. 출력은 본편 블록과 같은 줄(DM/문자/채널)이라 parseBlock으로 읽는다.
+export function buildProactiveMessages({ view, phone, cards, recentStory, clock, personaName, since }) {
+  const cands = Object.values(view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0);
+  const me = phone.me.nick;
+  const last = cands.map((p) => {
+    const keys = Object.keys(view.threads).filter((k) => k.endsWith(`:${p.id}`));
+    const msgs = keys.flatMap((k) => view.threads[k].map((m) => ({ ...m, k })));
+    const lm = msgs.sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0)).slice(-1)[0];
+    return `- ${p.name}(${ACTIVITY[p.activity ?? 2]})${lm ? ` — 마지막: ${lm.at != null ? fmtHM(lm.at) : ''} ${nameOf(view, phone, lm.from)}: ${cut(lm.text, 80)}` : ' — 아직 폰 대화 없음'}`;
+  });
+  const servers = view.servers.filter((s) => s.members.some((id) => cands.some((p) => p.id === id))).map((s) => `${s.name}(#${s.channels.filter((c) => c.kind === 'text').map((c) => c.name).join(', #')})`);
+  const sys = [
+    `너는 ${me}(${personaName || phone.me.name})의 폰을 지켜보며, 지금 누가 폰 주인에게 먼저 연락할지 정한다.`,
+    `마지막으로 살핀 뒤 이야기 속 시간 ${fmtSpan(since)} 흐름.`,
+    '',
+    '먼저 연락할 사람이 있으면 아래 형식으로만, 없으면 "(없음)" 한 줄만 쓴다:',
+    'DM 이름: 글',
+    '문자 이름: 글',
+    '채널 서버/#채널 이름: 글',
+    '',
+    '- 대부분은 연락하지 않는다. 연락할 이유(약속, 궁금함, 장난, 걱정, 일, 공유하고 싶은 것)가 있는 0~2명만. 한 사람이 2~3줄 나눠 보내도 된다.',
+    '- 활동량이 "자주"인 사람일수록 먼저 연락하기 쉽다. "드물게"는 웬만하면 안 한다.',
+    '- 지금 본편 장면에 폰 주인과 같이 있는 사람은 폰으로 연락하지 않는다. 자는 시간·바쁜 일정이면 안 한다.',
+    '- 메신저에 찍히는 글만. 지문·내레이션 금지. 말투·관계는 카드대로. 폰 주인의 말은 쓰지 않는다.',
+  ].join('\n');
+  const ctx = [
+    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}${clock.place ? ` · 폰 주인 위치: ${clock.place}` : ''}`,
+    `[연락할 수 있는 사람]\n${last.join('\n') || '(없음)'}`,
+    servers.length ? `[서버] ${servers.join(' / ')}` : '',
+    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
+    recentStory ? `[본편 최근 장면 — 누가 같이 있는지 보고 판단]\n${recentStory}` : '',
+    phone.memory.notes.length ? `[폰 기억]\n${phone.memory.notes.slice(-20).map((n) => `- ${n}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
 }
@@ -919,6 +1006,8 @@ export function start(api) {
       memory: { notes: c.phone.memory.notes, pending: c.phone.msgs.filter((m) => m.seq > c.phone.memory.upto).length, at: c.phone.memory.at },
       storyBlocks: c.fold.blocks,
       theme: c.phone.theme,
+      cfg: c.phone.cfg,
+      crowd: c.phone.sns.crowd.filter((k) => !c.phone.people[`x:${k.name}`] && !findPerson(c.phone, k.name)).reverse(),
       sns: c.sns.slice(0, 150).map(({ id, from, text, photo, likes, liked, comments, at, src }) => ({ id, from, text, photo, likes, liked, comments: comments.slice(-60), at, src })),
       snsBusy: [...(snsBusy.get(`${user}:${c.chat.id}`) || [])],
       settings,
@@ -985,7 +1074,7 @@ export function start(api) {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
-    const cards = await cardsFor(c, castIds(c), user);
+    const cards = await cardsFor(c, snsCast(c.view).map((x) => x.id).filter((id) => c.phone.people[id]?.characterId || c.phone.people[id]?.note), user);
     const text = await callLLM(user, buildFeedMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings);
     const posts = parseFeed(text);
     if (!posts.length) { log('info', `피드 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
@@ -994,15 +1083,20 @@ export function start(api) {
       const phone = cc.phone;
       const now = cc.clock.min;
       const pos = { after: cc.fold.ids[cc.fold.ids.length - 1] || '', afterIdx: cc.fold.ids.length - 1 };
+      const ok = (id, name) => id && id !== 'me' && !phone.cfg.hidden.includes(name) && (phone.cfg.crowd > 0 || !id.startsWith('x:') || phone.people[id]);
+      const seen = [];
       for (const p of posts.sort((a, b) => b.ago - a.ago)) {
         const from = snsAuthor(cc.view, phone, p.name, cc.personaName);
-        if (!from || from === 'me') continue;
+        if (!ok(from, p.name)) continue;
+        if (from.startsWith('x:') && !phone.people[from]) seen.push(p.name);
         const at = now != null ? now - p.ago : null;
-        const comments = p.comments.map((k, i) => ({ from: snsAuthor(cc.view, phone, k.name, cc.personaName), text: k.text, at: at != null ? Math.min(now, at + 3 * (i + 1)) : null })).filter((k) => k.from && k.from !== 'me');
+        const comments = p.comments.map((k, i) => ({ name: k.name, from: snsAuthor(cc.view, phone, k.name, cc.personaName), text: k.text, at: at != null ? Math.min(now, at + 3 * (i + 1)) : null })).filter((k) => ok(k.from, k.name));
+        for (const k of comments) if (k.from.startsWith('x:') && !phone.people[k.from]) seen.push(k.name);
         phone.seq += 1;
         const post = cleanPost({ from, text: p.text, photo: p.photo, likes: p.likes ?? Math.max(comments.length, Math.round(Math.random() * 30)), comments, at, ...pos, seq: phone.seq, ts: Date.now() });
         if (post) phone.sns.posts.push(post);
       }
+      updateCrowd(phone, [...new Set(seen)]);
       phone.sns.refreshedAt = Date.now();
       await savePhone(phone, user);
     });
@@ -1029,6 +1123,67 @@ export function start(api) {
       await savePhone(cc.phone, user);
     });
   });
+  // ── 선톡: 누가 먼저 연락할지 모델에게 묻고, 연락이 오면 폰 메시지로 넣는다(시계는 그대로) ──
+  const proactive = (chatId, user, since) => snsJob(chatId, user, 'dm', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) return;
+    const ids = Object.values(c.view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0).sort((a, b) => b.activity - a.activity).map((p) => p.id);
+    if (!ids.length) return;
+    const cards = await cardsFor(c, ids, user);
+    const text = await callLLM(user, buildProactiveMessages({ view: c.view, phone: c.phone, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, since }), settings);
+    if (/^\s*\(?\s*없음\s*\)?\s*$/.test(text.trim())) return;
+    const lines = parseBlock(text).filter((x) => x.k === 'msg');
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const phone = cc.phone;
+      const pool = { people: Object.fromEntries(ids.map((id) => [id, cc.view.people[id]]).filter(([, x]) => x)) };
+      const pos = { after: cc.fold.ids[cc.fold.ids.length - 1] || '', afterIdx: cc.fold.ids.length - 1 };
+      let n = 0;
+      for (const l of lines.slice(0, 6)) {
+        if (isMeName(phone, l.from, cc.personaName) || (l.to && !isMeName(phone, l.to, cc.personaName))) continue;
+        const who = findPerson(pool, l.from);
+        if (!who) continue;
+        let thread;
+        if (l.kind === 'ch') {
+          const sv = findServer(phone, l.server);
+          const ch = sv?.channels.find((x) => x.kind === 'text' && x.name === l.channel.replace(/\s+/g, '-'));
+          if (!sv || !ch || !sv.members.includes(who.id)) continue;
+          thread = threadKey.ch(sv.id, ch.id);
+        } else thread = l.kind === 'sms' ? threadKey.sms(who.id) : threadKey.dm(who.id);
+        phone.seq += 1;
+        phone.msgs.push({ id: rid('m'), thread, from: who.id, text: l.text.slice(0, 2000), at: cc.clock.min, ...pos, seq: phone.seq, ts: Date.now() });
+        n++;
+      }
+      if (n) await savePhone(phone, user);
+    });
+  });
+  // 자동: 이야기 시간이 설정만큼 흐르면 피드 갱신·선톡 살피기(본편 응답이 끝날 때, 시간 굴리기·맞추기 뒤)
+  const DM_CHANCE = [0, 0.35, 0.6, 0.9];
+  const ticking = new Map();
+  const autoTick = async (chatId, user) => {
+    const k = `${user}:${chatId}`;
+    if (ticking.has(k)) return { skipped: true }; // 이미 살피는 중
+    ticking.set(k, true);
+    let due = { sns: false, dm: 0 };
+    try { await serial(user, async () => {
+      const c = await ctxOf(chatId, user);
+      if (!c.phone || !c.clock.known) return;
+      const { cfg, auto } = c.phone;
+      const now = c.clock.min;
+      let changed = false;
+      // 처음이거나 시간이 되돌아갔으면(스와이프 등) 기준만 새로 잡는다
+      if (auto.snsAt == null || now < auto.snsAt) { auto.snsAt = now; changed = true; }
+      else if (cfg.snsAuto && now - auto.snsAt >= cfg.snsEvery * 60) { auto.snsAt = now; due.sns = true; changed = true; }
+      if (auto.dmAt == null || now < auto.dmAt) { auto.dmAt = now; changed = true; }
+      else if (cfg.dm && now - auto.dmAt >= cfg.dmGap) { due.dm = now - auto.dmAt; auto.dmAt = now; changed = true; if (Math.random() >= DM_CHANCE[cfg.dmFreq]) due.dm = 0; }
+      if (changed) await savePhone(c.phone, user);
+    }); } finally { ticking.delete(k); }
+    if (due.sns) snsRefresh(chatId, user);
+    if (due.dm) proactive(chatId, user, due.dm);
+    return due;
+  };
+
   // 글 찾기: 폰 글이면 그 글, 본편 글이면 meta(없으면 만듦)
   const snsTarget = (c, postId) => {
     if (String(postId).startsWith('s:')) {
@@ -1241,7 +1396,7 @@ export function start(api) {
         logAdd(c.phone, c.fold, m, '시간 굴리기');
         await savePhone(c.phone, user);
         return publicState(await ctxOf(chatId, user), user);
-      });
+      }).then((r) => { autoTick(chatId, user).catch(() => {}); return r; });
     },
     async setClock({ chatId, time, place }, user) {
       return serial(user, async () => {
@@ -1256,7 +1411,7 @@ export function start(api) {
         logSet(c.phone, c.fold, patch);
         await savePhone(c.phone, user);
         return publicState(await ctxOf(chatId, user), user);
-      });
+      }).then((r) => { autoTick(chatId, user).catch(() => {}); return r; });
     },
     async organize({ chatId }, user) {
       const settings = await loadSettings(user);
@@ -1331,6 +1486,33 @@ export function start(api) {
       });
       snsReact(chatId, user, postId, 'comment');
       return r;
+    },
+    async saveCfg({ chatId, cfg }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        c.phone.cfg = cleanCfg({ ...c.phone.cfg, ...cfg });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async hideCrowd({ chatId, name, unhide }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const n = str(name, 40).trim();
+        c.phone.cfg.hidden = unhide ? c.phone.cfg.hidden.filter((x) => x !== n) : [...c.phone.cfg.hidden, n];
+        c.phone.cfg = cleanCfg(c.phone.cfg);
+        c.phone.sns.crowd = c.phone.sns.crowd.filter((k) => k.name !== n);
+        if (!unhide) c.phone.sns.posts = c.phone.sns.posts.filter((p) => p.from !== `x:${n}`);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async nudge({ chatId }, user) {
+      const c = await ctxOf(chatId, user);
+      if (!c.phone) throw new Error('폰이 없습니다.');
+      proactive(chatId, user, Math.max(0, c.clock.min != null && c.phone.auto.dmAt != null ? c.clock.min - c.phone.auto.dmAt : 0));
+      return { started: true };
     },
     async snsRefresh({ chatId }, user) {
       snsRefresh(chatId, user);
@@ -1422,6 +1604,10 @@ export function start(api) {
       offs.push(api.on(ev, (payload, userId) => {
         const chatId = payload?.chatId || payload?.chat_id || payload?.message?.chat_id;
         if (userId && chatId) push(userId, chatId);
+        // 본편 응답이 끝났을 때만(오류·대리 입력 제외). 우리 생성(quiet·raw)은 chatId가 없어 여기 오지 않는다.
+        if (ev === 'GENERATION_ENDED' && userId && validChat(chatId) && payload?.messageId && !payload?.error && !['impersonate', 'quiet'].includes(payload?.generationType)) {
+          api.userStorage.exists(phonePath(chatId), userId).then((has) => { if (has) return autoTick(chatId, userId); }).catch((e) => log('warn', `자동 처리 실패 — ${e?.message || e}`));
+        }
       }));
     } catch {}
   }

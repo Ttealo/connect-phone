@@ -44,10 +44,11 @@ function fakeHost({ replies = [] } = {}) {
     registerMessageContentProcessor: (h) => { handlers.process = h; },
     onFrontendMessage: (h) => { handlers.msg = h; return () => {}; },
     sendToFrontend: (m, u) => sent.push({ m, u }),
-    on: () => () => {},
+    on: (ev, fn) => { (handlers.on ||= {})[ev] = fn; return () => {}; },
   };
+  let rq = 0;
   const ask = async (type, extra = {}) => {
-    const requestId = `r${Math.random()}`;
+    const requestId = `r${++rq}`;
     await handlers.msg({ requestId, type, ...extra }, 'user1');
     const r = sent.find((s) => s.m.requestId === requestId)?.m;
     if (!r?.ok) throw new Error(r?.error || '응답 없음');
@@ -198,4 +199,72 @@ test('SNS: 새로고침·내 글 반응·본편 글 좋아요/댓글·테마', a
   assert.deepEqual([s.theme.style, s.theme.palette, s.theme.frame], ['cartoon', 'peach', 'pink']);
   s = await h.ask('state', { chatId: 'group1', create: true });
   assert.equal(s.theme.palette, 'peach');
+});
+
+test('조연·군중·선톡·자동 갱신(이야기 시간 기준)', async () => {
+  const h = fakeHost();
+  // 요청마다 무엇을 묻는지 보고 답한다(동시에 불려도 순서와 상관없게)
+  const asked = [];
+  h.api.generate.quiet = async (req) => {
+    const sys = req.messages[0].content;
+    if (/SNS 피드를 채운다/.test(sys)) { asked.push({ k: 'feed', sys }); return { content: '[글 -10] 망고: 고양이 밥 줌\n[글 -3] 편의점알바: 오늘 폐기 많다\n[댓글] 지나가던사람: ㅋㅋ' }; }
+    if (/먼저 연락할지/.test(sys)) { asked.push({ k: 'dm', sys, user: req.messages[1].content }); return { content: 'DM 콜백: 야 자냐\nDM 콜백: 아니 그냥\nDM 하루: 내가 보낸 척\n문자 없는사람: 누구게' }; }
+    return { content: '(답 없음)' };
+  };
+  start(h.api);
+  let s = await h.ask('state', { chatId: 'chat1', create: true });
+  // 조연 추가: 활동 자주, SNS 핸들
+  s = await h.ask('savePerson', { chatId: 'chat1', person: { name: '망고', note: '고양이 집사', activity: 3, handle: 'mango_cat' } });
+  const mango = Object.values(s.people).find((p) => p.name === '망고');
+  assert.deepEqual([mango.tier, mango.activity, mango.handle, s.people['c:cb'].tier], ['npc', 3, 'mango_cat', 'main']);
+  // 군중 없음 → 모르는 계정 글·댓글은 버림
+  s = await h.ask('saveCfg', { chatId: 'chat1', cfg: { crowd: 0 } });
+  await h.ask('snsRefresh', { chatId: 'chat1' });
+  const wait = async (pred) => { for (let i = 0; i < 200; i++) { const x = await h.ask('state', { chatId: 'chat1' }); if (pred(x)) return x; await new Promise((r) => setTimeout(r, 5)); } throw new Error('시간 초과'); };
+  s = await wait((x) => x.sns.length && !x.snsBusy.length);
+  assert.deepEqual(s.sns.map((p) => p.from), [mango.id]);
+  assert.match(asked[0].sys, /\[자주\] 콜백, 망고\(@mango_cat\)·조연/);
+  assert.match(asked[0].sys, /군중\(이름 모를 계정\)은 쓰지 않는다/);
+  // 군중 보통 → 군중 목록에 남고, 숨기면 사라짐
+  await h.ask('saveCfg', { chatId: 'chat1', cfg: { crowd: 2 } });
+  await h.ask('snsRefresh', { chatId: 'chat1' });
+  s = await wait((x) => x.sns.length >= 3 && !x.snsBusy.length);
+  assert.deepEqual(s.crowd.map((k) => k.name).sort(), ['지나가던사람', '편의점알바']);
+  s = await h.ask('hideCrowd', { chatId: 'chat1', name: '편의점알바' });
+  assert.deepEqual(s.crowd.map((k) => k.name), ['지나가던사람']);
+  assert.ok(!s.sns.some((p) => p.from === 'x:편의점알바'));
+  // 군중 → 조연으로
+  s = await h.ask('savePerson', { chatId: 'chat1', person: { id: 'x:지나가던사람', name: '지나가던사람', activity: 1 } });
+  assert.equal(s.crowd.length, 0);
+  assert.equal(s.people['x:지나가던사람'].tier, 'npc');
+  // 자동: 피드 1시간마다, 선톡 30분마다·자주(확률 고정)
+  await h.ask('saveCfg', { chatId: 'chat1', cfg: { snsEvery: 1, dm: true, dmGap: 30, dmFreq: 3 } });
+  const rnd = Math.random;
+  Math.random = () => 0;
+  try {
+    const ended = h.handlers.on.GENERATION_ENDED;
+    asked.length = 0;
+    ended({ chatId: 'chat1', messageId: 'a1', generationType: 'normal' }, 'user1'); // 첫 번째: 기준만 잡음
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(asked.length, 0);
+    await h.ask('skip', { chatId: 'chat1', minutes: 90 }); // 90분 → 둘 다 때가 됨
+    s = await wait((x) => x.threads['dm:c:cb']?.some((m) => m.text === '야 자냐') && !x.snsBusy.length);
+    assert.deepEqual(asked.map((a) => a.k).sort(), ['dm', 'feed']);
+    assert.match(asked.find((a) => a.k === 'dm').sys, /이야기 속 시간 1시간 30분 흐름/);
+    // 나인 척 쓴 줄, 모르는 사람 줄은 버림. 시계는 그대로
+    assert.deepEqual(s.threads['dm:c:cb'].filter((m) => m.src === 'phone').map((m) => m.text), ['야 자냐', '아니 그냥']);
+    assert.equal(s.clock.since, 90);
+    // 활동 "안 함"이면 후보에서 빠짐
+    await h.ask('savePerson', { chatId: 'chat1', person: { id: 'c:cb', name: '콜백', activity: 0 } });
+    asked.length = 0;
+    await h.ask('nudge', { chatId: 'chat1' });
+    await wait(() => asked.length);
+    assert.doesNotMatch(asked[0].user, /- 콜백\(/);
+    // 퀵 생성·오류는 자동을 부르지 않음
+    asked.length = 0;
+    ended({ chatId: 'chat1', messageId: 'a1', generationType: 'quiet' }, 'user1');
+    ended({ chatId: 'chat1', messageId: 'a1', error: 'x' }, 'user1');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(asked.length, 0);
+  } finally { Math.random = rnd; }
 });
