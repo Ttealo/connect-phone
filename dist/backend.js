@@ -473,6 +473,189 @@ export function cleanMarks(m) {
   }
   return out;
 }
+// ── 지침(프롬프트): 영문 기본값. 설정(prompts)에서 바꿀 수 있다. {{이름}} 자리에 값이 들어가고, 그 자리만 있는 줄은 값이 비면 빠진다 ──
+// 출력 형식 표시([글 -N], [댓글], DM 이름:, [세계] …)는 읽는 쪽이 그대로 찾으므로 바꾸면 안 된다.
+const WEB_RULES_EN = `- This is the internet inside the story's world. Real site names are fine, and so are sites that would exist in this world.
+- Don't use the names of the owner or the people around them as names of cities, media or companies. Secret organizations, closed facilities and classified events don't appear unless they are public in that world (if at all, only as rumor or conspiracy theory).
+- About people, only what would be public in that world (SNS, articles, official bios, what others say). No card secrets, inner thoughts, or things only the owner knows. Most people barely show up in search.`;
+export const PROMPTS = {
+  reply: `You play the people inside a phone messenger. Place: {{where}}.
+Who can reply: {{names}}. The other side is the phone's owner, {{owner}}. Never write the owner's words or actions.
+
+Output format — one message per line, nothing else:
+[+N] Name: message
+- N = minutes since the previous message (0-180). Use [+0] or [+1] for an immediate reply.
+- Write only what actually shows up in a messenger. No narration, action descriptions or quotation marks. Emoji, ㅋㅋ, abbreviations and casual typos as fits each person.
+- Keep it short like a real messenger: usually one sentence per message, two at most (about 60 Korean characters). No long explanations, descriptions or inner thoughts. If there is a lot to say, split it into 2-4 short messages (6 lines at most in total).
+- In a group channel, only people who would join the conversation reply.
+- If not replying is natural (busy, asleep, the situation), write only "(답 없음)".
+- Keep each person's voice, personality and relationships as in their card. They don't know story events they weren't part of.
+- @Name in a message calls that person; the called person should usually answer. People may @call others too.
+- Instead of (or along with) words, a person may react to the owner's last message with an emoji: 반응 Name: 👍 (one emoji per line).
+- Write the messages in Korean.`,
+  proactive: `You watch {{owner}}'s phone and decide who, if anyone, contacts the owner first right now.
+Story time since the last check: {{since}}.
+
+If someone reaches out, write only in this format; otherwise write only "(없음)":
+DM Name: message
+문자 Name: message
+채널 Server/#channel Name: message
+
+- Most people don't reach out. Only 0-2 people with a reason (a promise, curiosity, teasing, worry, work, something to share). One person may send 2-3 lines.
+- The more active a person ("자주" = often), the more likely they reach out first. "드물게" (rarely) almost never does.
+- Nobody who is in the current story scene with the owner contacts them by phone. Nobody reaches out while asleep or busy.
+- Only text that appears in the messenger. No narration. Voice and relationships as in the card. Never write the owner's words.
+- Short like a messenger: one or two sentences per line (about 60 Korean characters).
+- Write the messages in Korean.`,
+  feed: `You fill the SNS feed on {{owner}}'s phone with new posts from people the owner follows.
+{{snsWorld}}
+Who can post (by activity — more active people post more often): {{cast}}
+{{crowd}}
+Write {{count}} new posts this time. Fewer if it's a time when nobody would post.
+
+Output format — only these lines:
+[글 -N] Name: text      (N = how many minutes ago it was posted, 0-600)
+[사진] photo description      (one line, only if there is a photo)
+[좋아요] number
+[댓글] Name: comment      (0-3)
+
+- Only what would really be posted on SNS (like Instagram or X). No narration or action descriptions. Hashtags, emoji and abbreviations as fits the person.
+- Keep each person's voice, personality and relationships as in their card. It's a public feed: secrets told only in DMs don't get posted.
+- Never write the owner's posts or comments.
+- Fit the current time, each person's life and the story's situation. Don't repeat posts already in the feed.
+- Supporting people have no card: keep them light, true to their name and note. Crowd accounts stay consistent (same name = same person).
+- Write the posts in Korean.`,
+  snsReact: `You play the people on SNS. The phone's owner is {{owner}}.
+{{task}}
+
+Output format — only these lines:
+{{likesLine}}
+[댓글] Name: comment
+
+- Only what would really appear on SNS. No narration or action descriptions. Hashtags, emoji and abbreviations as fits the person.
+- Keep each person's voice, personality and relationships as in their card. It's public: secrets told only in DMs don't show up.
+- Never write the owner's comments.
+- Write in Korean.`,
+  board: `You fill the 「{{board}}」 board of the online community on {{owner}}'s phone. {{kind}}
+{{topic}}
+People the owner knows who might post (by activity): {{cast}}
+{{crowd}}
+Write 3-6 new posts (mostly by the crowd; known people 0-2, only when the topic fits). Each with an upvote count and 0-5 comments.
+
+Output format — only these lines:
+[글 -N] Author (display name): title      (N = minutes ago, 0-600. Author = the real person's name; for the crowd: {{crowdAuthor}})
+body (may be several lines)
+[추천] number
+[댓글] Author (display name): comment
+
+- Like real internet community posts: board slang, abbreviations, jokes, short comments, the occasional fight or nonsense post. No narration. Images as [짤: description].
+{{anonRule}}
+{{adultRule}}
+- Personalities, interests and voices as in the cards. People with no interest in the topic don't show up. Most posts and comments are by the crowd. Never write posts or comments by the owner.
+- The current time, the story and the lives of people around the owner may subtly show through. Don't repeat existing posts.
+- Write in Korean.`,
+  commReact: `You play the people of the 「{{board}}」 community board ({{kind}}). The phone's owner is {{owner}}.
+{{task}}
+People the owner knows (if they'd show up): {{cast}}
+
+Output format — only these lines:
+{{upLine}}
+[댓글] Author (display name): comment
+
+- Like real internet community comments: slang, abbreviations, jokes, short replies. No narration. Images as [짤: description].
+{{anonRule}}
+{{adultRule}}
+- Personalities and voices as in the cards. Most comments are by the crowd. Never write the owner's comments.
+- Write in Korean.`,
+  search: `You are the search engine on {{owner}}'s phone. Write 5-7 search results for 「{{q}}」.
+World: {{world}}
+Mix kinds as fits the query: encyclopedia, news, blog reviews, community posts, official sites, shopping, maps.
+
+Output format — only these lines:
+[결과] page title | site name (or address) | the one- or two-sentence snippet shown in the results
+
+${WEB_RULES_EN}
+- Write in Korean.`,
+  page: `You are the web browser on {{owner}}'s phone. Open {{what}} and write what the page shows.
+World: {{world}}
+Match the kind of site: an encyclopedia has an overview and sections, news is an article (reporter, date), a blog is a first-person review with photo descriptions, shopping has products, prices and reviews, a community has a post and comments, an official site has an intro and menu. 400-1200 Korean characters.
+
+Output format:
+[페이지] title | site
+body (## subheadings, - lists and [사진: description] allowed; no other markup, no code blocks)
+
+${WEB_RULES_EN}
+- Write in Korean.`,
+  news: `You fill the news headlines of the portal on {{owner}}'s phone. 5-8 new headlines.
+World: {{world}}
+Mix society, entertainment, IT, economy, sports, weather and local news. Story events that would become public (incidents, performances, releases) may appear. Private matters and inside affairs don't.
+${WEB_RULES_EN}
+
+Output format — only these lines:
+[뉴스 -N] outlet: headline | one-sentence summary      (N = how many minutes ago, 0-600)
+- Write in Korean.`,
+  organize: `Summarize phone messenger chats into long-term memory. One item per line, starting with "- ". Format: "- [date time · chat] content".
+Keep only promises, newly learned facts, changes in relationships or feelings, and important jokes or nicknames. Drop greetings and small talk.
+Make clear who knows each item (that chat's participants).
+At most 8 lines, each under 120 Korean characters. Write nothing else. Write in Korean.`,
+  flow: `You turn what happened inside a phone into story flow. The phone's owner is {{owner}}.
+Condense the "new activity" below (SNS, community, web, news) into 2-6 lines. One per line: "- [category] content". Categories: SNS / 커뮤니티:board name / 웹 / 뉴스.
+- Don't copy the originals; write it like a plot summary: who said what (quote only the key words briefly, "…") and who reacted how.
+- Put first the owner's own posts and comments with their reactions, and posts by named people. Group unknown accounts and the crowd as "people …".
+- Web activity is known only to the owner: end those lines with "(나만 앎)". For anonymous boards, note that only the author knows who really wrote it.
+- Drop trivial things; keep what the story can use (relationships, rumors, events, feelings). Each line under 120 Korean characters. Write nothing else. Write in Korean.`,
+  story: `You condense a long role-play story so that the people inside its world's phones (those using messengers, SNS, boards and news) can refer to it.
+Output only these two parts, nothing else:
+[세계]
+- what people in the phone would know about the world, era, places, organizations and rules (10 lines at most)
+[줄거리]
+- what has happened so far, in time order (14 lines at most)
+
+- Continue from the previous plot and add the new scenes. Merge older events more briefly. The last line is the current situation.
+- Keep relationship changes, promises and events that could become rumors. For secrets, note who knows (e.g. "(헨리만 앎)").
+- The protagonist is {{owner}}. Each line under 120 Korean characters. Write in Korean.`,
+  inject: `Rules:
+- The scene continues from the "Now" time and place above. Don't skip time that passed on the phone.
+- Each phone conversation is known only to those in it. Anyone absent doesn't know its content.
+- A promise made on the phone is only a promise, not something already carried out.
+- Phone messages written in the block (DM, SMS, channel) are short like a real messenger (one or two sentences).`,
+};
+// 서랍에 보일 이름과 자리 설명
+export const PROMPT_INFO = {
+  reply: { label: '메신저 답장', vars: { owner: '폰 주인', where: '대화방 종류·이름', names: '답할 수 있는 인물' } },
+  proactive: { label: '선톡(먼저 연락)', vars: { owner: '폰 주인', since: '지난번 살핀 뒤 흐른 이야기 시간' } },
+  feed: { label: 'SNS 새 글', vars: { owner: '폰 주인', snsWorld: 'SNS 분위기 줄(설정에 있을 때)', cast: '올릴 수 있는 사람(활동량별)', crowd: '군중 줄', count: '새 글 수(예: 2-5)' } },
+  snsReact: { label: 'SNS 반응(내 글·댓글)', vars: { owner: '폰 주인', task: '할 일(내 글 반응 / 내 댓글에 답)', likesLine: '좋아요 줄(내 글일 때)' } },
+  board: { label: '커뮤니티 새 글', vars: { owner: '폰 주인', board: '게시판 이름', kind: '익명/닉네임·19+', topic: '주제 줄', cast: '아는 사람', crowd: '자주 보이는 닉네임 줄', crowdAuthor: '군중 작성자 표기', anonRule: '익명/닉네임 규칙 줄', adultRule: '19+ 규칙 줄' } },
+  commReact: { label: '커뮤니티 반응(내 글·댓글)', vars: { owner: '폰 주인', board: '게시판 이름', kind: '익명/닉네임·19+', task: '할 일', cast: '아는 사람', upLine: '추천 줄(내 글일 때)', anonRule: '익명/닉네임 규칙 줄', adultRule: '19+ 규칙 줄' } },
+  search: { label: '웹 검색 결과', vars: { owner: '폰 주인', q: '검색어', world: '세계(웹 설정)' } },
+  page: { label: '웹 페이지', vars: { owner: '폰 주인', what: '여는 페이지', world: '세계(웹 설정)' } },
+  news: { label: '뉴스 헤드라인', vars: { owner: '폰 주인', world: '세계(웹 설정)' } },
+  organize: { label: '폰 기억 정리(DM 장기 기억)', vars: {} },
+  flow: { label: '폰 흐름 정리(SNS·커뮤니티·웹·뉴스 줄거리)', vars: { owner: '폰 주인' } },
+  story: { label: '본편 기억 정리(세계·줄거리)', vars: { owner: '주인공(페르소나)' } },
+  inject: { label: '본편에 넣는 규칙', vars: {} },
+};
+export function fillPrompt(key, vars = {}, over = null) {
+  const t = over && typeof over[key] === 'string' && over[key].trim() ? over[key] : PROMPTS[key];
+  const val = (k) => (vars[k] == null ? '' : String(vars[k]));
+  return t.replace(/\r\n/g, '\n').split('\n').flatMap((line) => {
+    const only = line.trim().match(/^\{\{(\w+)\}\}$/);
+    if (only) { const v = val(only[1]); return v ? [v] : []; }
+    return [line.replace(/\{\{(\w+)\}\}/g, (_, k) => val(k))];
+  }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+// 저장할 덮어쓰기: 아는 이름만, 기본값과 같으면 버린다
+export const cleanPrompts = (x) => {
+  const r = x && typeof x === 'object' ? x : {};
+  return Object.fromEntries(Object.keys(PROMPTS).filter((k) => typeof r[k] === 'string' && r[k].trim() && r[k].replace(/\r\n/g, '\n').trim() !== PROMPTS[k].trim()).map((k) => [k, r[k].replace(/\r\n/g, '\n').slice(0, 12000)]));
+};
+const ownerOf = (phone, personaName) => { const n = personaName || phone.me.name; return phone.me.nick && phone.me.nick !== n ? `${phone.me.nick} (${n})` : n || phone.me.nick; };
+const nowLine = (clock, place = false) => `[Now] ${clock.known ? fmtLabel(clock.min) : 'time not set'}${place && clock.place ? ` · owner's location: ${clock.place}` : ''}`;
+const cardsBlock = (cards, label = 'People') => (cards?.length ? `[${label}]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '');
+const storyBlock = (t, note = 'for reference') => (t ? `[Story — world, plot, recent scenes; ${note}]\n${t}` : '');
+const memBlock = (phone, n = 20) => (phone.memory.notes.length ? `[Phone memory — summary of past phone chats]\n${phone.memory.notes.slice(-n).map((x) => `- ${x}`).join('\n')}` : '');
+
 // ── 폰 흐름(SNS·커뮤니티·웹·뉴스를 줄거리로 압축) · 본편 기억(세계·줄거리 압축) ──
 const cleanLines = (a, n, len = 300) => (Array.isArray(a) ? a : []).map((x) => str(x, len).trim()).filter(Boolean).slice(-n);
 export function cleanFlow(f) {
@@ -526,20 +709,12 @@ export function flowBrief(view, phone, pend, max = 6) {
   for (const n of pend.news) out.push(`- [뉴스] ${n.src}: ${cut(n.title, 60)}`);
   return out.slice(-max);
 }
-export function buildFlowMessages({ phone, personaName, input, clock }) {
-  const me = personaName || phone.me.name;
-  const sys = [
-    `너는 폰 안에서 일어난 일을 이야기의 흐름으로 정리한다. 폰 주인은 ${me}(${phone.me.nick}).`,
-    '아래 "새 활동"(SNS·커뮤니티·웹·뉴스)을 2~6줄로 줄인다. 한 줄에 하나, "- [분류] 내용". 분류: SNS / 커뮤니티:게시판이름 / 웹 / 뉴스.',
-    '- 원문을 옮기지 말고 줄거리처럼 쓴다: 누가 어떤 말을 했고(핵심 말만 짧게 "…"로 인용), 누가 어떻게 반응했는지.',
-    `- ${me}가 쓴 글·댓글과 그 반응, 이름 있는 인물의 글을 먼저. 모르는 계정·군중은 "사람들은 …"처럼 묶는다.`,
-    `- 웹은 ${me}만 아는 일이라 줄 끝에 "(나만 앎)"을 붙인다. 익명 게시판의 실제 작성자는 그 사람만 안다고 적는다.`,
-    '- 사소한 것은 버리고 이야기에 쓸 만한 것(관계·소문·사건·감정)을 남긴다. 각 줄 120자 이내. 다른 말은 쓰지 않는다.',
-  ].join('\n');
+export function buildFlowMessages({ phone, personaName, input, clock, prompts }) {
+  const sys = fillPrompt('flow', { owner: ownerOf(phone, personaName) }, prompts);
   const prev = phone.flow.lines.slice(-6);
   return [
     { role: 'system', content: sys },
-    { role: 'user', content: `${prev.length ? `[이전 흐름 — 이어지는 내용이면 참고]\n${prev.map((l) => `- ${l}`).join('\n')}\n\n` : ''}[새 활동 — ${clock.known ? fmtLabel(clock.min) : '시각 미정'}까지]\n${input}` },
+    { role: 'user', content: `${prev.length ? `[Previous flow — refer to it if this continues]\n${prev.map((l) => `- ${l}`).join('\n')}\n\n` : ''}[New activity — up to ${clock.known ? fmtLabel(clock.min) : 'time not set'}]\n${input}` },
   ];
 }
 // 본편 기억: 기억한 곳 다음부터, 최근 keep개는 원문으로 따로 보므로 빼고
@@ -550,24 +725,13 @@ export function storyTargets(messages, story, keep = 4, max = 40) {
   const end = list.length - keep;
   return end > start ? list.slice(Math.max(start, end - max), end) : [];
 }
-export function buildStoryMessages({ story, targets, world = [], personaName, chatName = '' }) {
-  const sys = [
-    '너는 긴 롤플레이 이야기를, 그 세계의 폰 속 인물들(메신저·SNS·게시판·뉴스를 쓰는 사람들)이 참고할 수 있게 압축한다.',
-    '출력은 두 부분뿐, 다른 말은 쓰지 않는다:',
-    '[세계]',
-    '- 세계·시대·장소·조직·규칙 중 폰 속 사람들이 알 만한 것 (최대 10줄)',
-    '[줄거리]',
-    '- 지금까지 일어난 일, 시간 순 (최대 14줄)',
-    '',
-    '- 이전 줄거리를 이어받아 새 장면을 더한다. 오래된 일은 더 짧게 합친다. 마지막 줄은 지금 상황.',
-    '- 관계 변화·약속·소문이 될 만한 사건을 남기고, 비밀은 누가 아는지 적는다(예: "(헨리만 앎)").',
-    `- 주인공은 ${personaName || '나'}. 각 줄 120자 이내.`,
-  ].join('\n');
+export function buildStoryMessages({ story, targets, world = [], personaName, chatName = '', prompts }) {
+  const sys = fillPrompt('story', { owner: personaName || '나' }, prompts);
   const body = [
-    story.world.length ? `[이전 세계]\n${story.world.map((l) => `- ${l}`).join('\n')}` : '',
-    story.plot.length ? `[이전 줄거리]\n${story.plot.map((l) => `- ${l}`).join('\n')}` : '',
-    world.length ? `[로어북 — 지금 켜진 항목]\n${world.map((w) => `### ${w.name}\n${cut(w.content, 700)}`).join('\n\n')}` : '',
-    `[새 장면${chatName ? ` — ${chatName}` : ''}]\n${targets.map((m) => `${m.role === 'user' ? personaName || '나' : m.name || '본편'}: ${cut(stripBlocks(m.content || '').trim(), 1200)}`).join('\n\n')}`,
+    story.world.length ? `[Previous world]\n${story.world.map((l) => `- ${l}`).join('\n')}` : '',
+    story.plot.length ? `[Previous plot]\n${story.plot.map((l) => `- ${l}`).join('\n')}` : '',
+    world.length ? `[Lorebook — active entries]\n${world.map((w) => `### ${w.name}\n${cut(w.content, 700)}`).join('\n\n')}` : '',
+    `[New scenes${chatName ? ` — ${chatName}` : ''}]\n${targets.map((m) => `${m.role === 'user' ? personaName || '나' : m.name || '본편'}: ${cut(stripBlocks(m.content || '').trim(), 1200)}`).join('\n\n')}`,
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: body }];
 }
@@ -576,8 +740,8 @@ export function parseStory(text) {
   let cur = null;
   for (const raw of String(text || '').replace(/```[a-z]*\n?|```/gi, '').split(/\r?\n/)) {
     const l = raw.trim();
-    if (/^\[?\s*#*\s*세계\s*\]?\s*:?$/.test(l)) { cur = 'world'; continue; }
-    if (/^\[?\s*#*\s*줄거리\s*\]?\s*:?$/.test(l)) { cur = 'plot'; continue; }
+    if (/^\[?\s*#*\s*(?:세계|world)\s*\]?\s*:?$/i.test(l)) { cur = 'world'; continue; }
+    if (/^\[?\s*#*\s*(?:줄거리|plot)\s*\]?\s*:?$/i.test(l)) { cur = 'plot'; continue; }
     const t = l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim();
     if (cur && t.length >= 2) out[cur].push(t.slice(0, 300));
   }
@@ -590,10 +754,10 @@ export function storyContext(phone, recent, { flow = true } = {}) {
   const s = phone.story;
   const fl = flow ? phone.flow.lines.filter((l) => !/나만 앎|\[웹/.test(l)).slice(-6) : [];
   return [
-    s.world.length ? `(세계)\n${s.world.map((l) => `- ${l}`).join('\n')}` : '',
-    s.plot.length ? `(지금까지 줄거리)\n${s.plot.map((l) => `- ${l}`).join('\n')}` : '',
-    fl.length ? `(폰 안 최근 흐름 — SNS·커뮤니티·뉴스)\n${fl.map((l) => `- ${l}`).join('\n')}` : '',
-    recent ? `(최근 장면 원문)\n${recent}` : '',
+    s.world.length ? `(World)\n${s.world.map((l) => `- ${l}`).join('\n')}` : '',
+    s.plot.length ? `(Plot so far)\n${s.plot.map((l) => `- ${l}`).join('\n')}` : '',
+    fl.length ? `(Recent flow on the phone — SNS, community, news)\n${fl.map((l) => `- ${l}`).join('\n')}` : '',
+    recent ? `(Recent scenes, verbatim)\n${recent}` : '',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -838,67 +1002,42 @@ export function snsPostLine(view, phone, p, { comments = 3 } = {}) {
   const tail = [`♥${p.likes || 0}`, ...p.comments.slice(-comments).map((c) => `${snsName(view, phone, c.from)} "${cut(c.text, 120)}"`)];
   return `${head} (${tail.join(' / ')})`;
 }
-const SNS_RULES = [
-  '- 실제 SNS(인스타·X 같은 곳)에 올라가는 글만 쓴다. 지문·행동 묘사·내레이션 금지. 해시태그, 이모지, 줄임말은 인물에 맞게.',
-  '- 인물의 말투·성격·관계를 카드대로 지킨다. 공개된 피드이므로 DM에서만 한 비밀은 올리지 않는다.',
-  '- 폰 주인의 글·댓글은 쓰지 않는다.',
-];
-export function buildFeedMessages({ view, phone, cards, recentStory, clock, personaName, feed }) {
+export function buildFeedMessages({ view, phone, cards, recentStory, clock, personaName, feed, prompts }) {
   const cfg = phone.cfg;
   const cast = snsCast(view);
-  const byAct = [3, 2, 1].map((a) => [ACTIVITY[a], cast.filter((p) => (p.activity ?? 2) === a).map((p) => `${p.name}${p.handle ? `(@${p.handle})` : ''}${p.tier === 'npc' ? '·조연' : ''}`)]).filter(([, l]) => l.length);
+  const byAct = [3, 2, 1].map((a) => [ACTIVITY[a], cast.filter((p) => (p.activity ?? 2) === a).map((p) => `${p.name}${p.handle ? `(@${p.handle})` : ''}${p.tier === 'npc' ? ' (supporting)' : ''}`)]).filter(([, l]) => l.length);
   const crowdMax = [0, 1, 2, 3][cfg.crowd];
   const crowdNow = phone.sns.crowd.slice(-12).map((k) => k.name);
-  const sys = [
-    `너는 ${phone.me.nick}(${personaName || phone.me.name})의 폰 속 SNS 피드를 채운다. 폰 주인이 팔로우하는 사람들의 새 글을 쓴다.`,
-    cfg.snsWorld ? `이 SNS의 분위기·세계: ${cfg.snsWorld}` : '',
-    `올릴 수 있는 사람(활동량 순 — 자주일수록 더 자주 올린다): ${byAct.map(([k, l]) => `[${k}] ${l.join(', ')}`).join(' / ') || '(없음)'}`,
-    crowdMax ? `군중(이름 모를 계정 — 동네 가게·학교 사람·지나가는 유저 등): 글 최대 ${crowdMax}개, 댓글에도 낄 수 있다. 최근 보인 군중: ${crowdNow.join(', ') || '(없음)'} — 다시 나와도 되고 새로 만들어도 된다.` : '군중(이름 모를 계정)은 쓰지 않는다. 위 사람만.',
-    `이번에 새 글 ${Math.max(1, Math.min(4, cast.length))}~${Math.max(2, Math.min(5, cast.length + crowdMax))}개. 위 사람이 아무도 안 올릴 시간이면 적게.`,
-    '',
-    '출력 형식 — 이 줄들만 쓴다:',
-    '[글 -분] 이름: 본문      (-분 = 지금으로부터 몇 분 전에 올렸는지. 0~600)',
-    '[사진] 사진 설명          (사진이 있으면, 한 줄)',
-    '[좋아요] 숫자',
-    '[댓글] 이름: 댓글         (0~3개)',
-    '',
-    ...SNS_RULES,
-    '- 지금 시각과 각자의 생활·본편 상황에 맞는 글을 쓴다. 이미 피드에 있는 글을 되풀이하지 않는다.',
-    '- 조연은 카드가 없으니 이름·메모에 맞게 가볍게. 군중은 성격을 일관되게(같은 이름이면 같은 사람).',
-  ].filter((x) => x !== '').join('\n');
+  const sys = fillPrompt('feed', {
+    owner: ownerOf(phone, personaName),
+    snsWorld: cfg.snsWorld ? `Mood and world of this SNS: ${cfg.snsWorld}` : '',
+    cast: byAct.map(([k, l]) => `[${k}] ${l.join(', ')}`).join(' / ') || '(none)',
+    crowd: crowdMax ? `Crowd (unnamed accounts — local shops, schoolmates, passing users): up to ${crowdMax} posts, and they may comment. Recently seen crowd: ${crowdNow.join(', ') || '(none)'} — reuse them or make new ones.` : 'No crowd (unnamed) accounts. Only the people above.',
+    count: `${Math.max(1, Math.min(4, cast.length))}-${Math.max(2, Math.min(5, cast.length + crowdMax))}`,
+  }, prompts);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
-    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
-    phone.memory.notes.length ? `[폰 기억]\n${phone.memory.notes.slice(-20).map((n) => `- ${n}`).join('\n')}` : '',
-    `[지금 피드(최신순)]\n${feed.slice(0, 12).map((p) => snsPostLine(view, phone, p, { comments: 2 })).join('\n') || '(아직 없음)'}`,
+    nowLine(clock), cardsBlock(cards), storyBlock(recentStory), memBlock(phone),
+    `[Current feed, newest first]\n${feed.slice(0, 12).map((p) => snsPostLine(view, phone, p, { comments: 2 })).join('\n') || '(empty)'}`,
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n새 글만 형식대로 써라.` }];
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only the new posts, in the format.` }];
 }
 // 반응 요청: kind = 'post'(내 글에 좋아요·댓글) | 'comment'(내 댓글에 답글)
-export function buildReactMessages({ view, phone, cards, recentStory, clock, personaName, post, kind }) {
+export function buildReactMessages({ view, phone, cards, recentStory, clock, personaName, post, kind, prompts }) {
   const known = Object.values(view.people).filter((p) => !p.auto).map((p) => p.name);
   const author = snsName(view, phone, post.from);
-  const sys = [
-    `너는 SNS 속 인물들을 연기한다. 폰 주인은 ${phone.me.nick}(${personaName || phone.me.name}).`,
-    kind === 'post'
-      ? `폰 주인이 방금 올린 글에 팔로워들이 반응한다. 좋아요 수와 댓글 0~4개를 쓴다. 댓글은 알 만한 사람만: ${known.join(', ') || '(없음)'}.`
-      : `폰 주인이 「${author}」의 글에 댓글을 달았다. ${post.from === 'me' ? '' : `${author}(글쓴이)가 답글을 다는 게 자연스러우면 단다. `}다른 사람이 끼는 건 자연스러울 때만. 답할 게 없으면 "(답 없음)".`,
-    '',
-    '출력 형식 — 이 줄들만 쓴다:',
-    ...(kind === 'post' ? ['[좋아요] 숫자'] : []),
-    '[댓글] 이름: 댓글',
-    '',
-    ...SNS_RULES,
-  ].join('\n');
+  const sys = fillPrompt('snsReact', {
+    owner: ownerOf(phone, personaName),
+    task: kind === 'post'
+      ? `The owner just posted. Followers react: write a like count and 0-4 comments. Only people who would know the owner comment: ${known.join(', ') || '(none)'}.`
+      : `The owner commented on ${author}'s post. ${post.from === 'me' ? '' : `If it's natural, ${author} (the poster) replies. `}Others join only if natural. If nobody would answer, write only "(답 없음)".`,
+    likesLine: kind === 'post' ? '[좋아요] number' : '',
+  }, prompts);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
-    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
-    `[글] ${snsPostLine(view, phone, post, { comments: 0 })}`,
-    post.comments.length ? `[댓글 지금까지]\n${post.comments.slice(-12).map((c) => `${snsName(view, phone, c.from)}: ${c.text}`).join('\n')}` : '',
+    nowLine(clock), cardsBlock(cards), storyBlock(recentStory),
+    `[Post] ${snsPostLine(view, phone, post, { comments: 0 })}`,
+    post.comments.length ? `[Comments so far]\n${post.comments.slice(-12).map((c) => `${snsName(view, phone, c.from)}: ${c.text}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only in the format.` }];
 }
 
 // ── 커뮤니티 보기 ──
@@ -987,63 +1126,47 @@ export function commPostLine(board, view, phone, q, { comments = 2, real = true 
 }
 const commCastLines = (view, board) => {
   const cast = Object.values(view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0);
-  return [3, 2, 1].map((a) => [ACTIVITY[a], cast.filter((p) => (p.activity ?? 2) === a).map((p) => `${p.name}${!board.anon && board.nicks[p.id] ? `(닉: ${board.nicks[p.id]})` : ''}${p.tier === 'npc' ? '·조연' : ''}`)]).filter(([, l]) => l.length).map(([k, l]) => `[${k}] ${l.join(', ')}`).join(' / ');
+  return [3, 2, 1].map((a) => [ACTIVITY[a], cast.filter((p) => (p.activity ?? 2) === a).map((p) => `${p.name}${!board.anon && board.nicks[p.id] ? `(nick: ${board.nicks[p.id]})` : ''}${p.tier === 'npc' ? ' (supporting)' : ''}`)]).filter(([, l]) => l.length).map(([k, l]) => `[${k}] ${l.join(', ')}`).join(' / ');
 };
-const commRules = (board, me) => [
-  '- 실제 인터넷 커뮤니티 글처럼: 게시판 말투, 줄임말, 드립, 짧은 댓글, 가끔 싸움·뻘글. 지문·내레이션 금지. 그림·짤은 [짤: 설명]으로.',
-  board.anon ? '- 익명 게시판: 모든 표시이름은 "익명". 인물은 정체를 밝히지 않는다(아는 사람만 눈치챌 단서 정도). 군중의 작성자는 "군중".' : '- 닉네임 게시판: 표시이름 = 그 사람의 이 게시판 닉네임(위에 있으면 그대로, 없으면 만들어서 계속 같은 걸). 군중은 작성자에도 닉네임을 쓴다.',
-  board.adult ? '- 성인(19+) 게시판: 성인 주제를 다룰 수 있다. 등장하는 모든 사람은 성인이다.' : '',
-  `- 인물의 성격·관심사·말투는 카드대로. 주제에 관심 없을 사람은 오지 않는다. 대부분의 글·댓글은 군중이 쓴다. ${me}(폰 주인)의 글·댓글은 쓰지 않는다.`,
-].filter(Boolean);
-export function buildBoardMessages({ view, phone, board, cards, recentStory, clock, personaName, posts }) {
-  const me = phone.me.nick;
-  const sys = [
-    `너는 ${me}(${personaName || phone.me.name})의 폰 속 커뮤니티 「${board.name}」 게시판을 채운다. ${board.anon ? '익명 게시판' : '닉네임 게시판'}${board.adult ? ' · 성인(19+)' : ''}.`,
-    board.topic ? `주제·분위기: ${board.topic}` : '',
-    `올 수 있는 아는 사람(활동량 순): ${commCastLines(view, board) || '(없음)'}`,
-    !board.anon && board.crowd.length ? `자주 보이는 군중 닉네임: ${board.crowd.slice(-12).map((k) => k.name).join(', ')} — 다시 나와도 되고 새로 만들어도 된다.` : '',
-    '새 글 3~6개(대부분 군중, 아는 사람은 주제에 맞을 때만 0~2개). 각 글에 추천 수와 댓글 0~5개.',
-    '',
-    '출력 형식 — 이 줄들만 쓴다:',
-    '[글 -분] 작성자 (표시이름): 제목      (-분 = 몇 분 전에 올렸는지 0~600. 작성자 = 실제 인물 이름, 군중이면 ' + (board.anon ? '"군중"' : '닉네임') + ')',
-    '본문(여러 줄 가능)',
-    '[추천] 숫자',
-    '[댓글] 작성자 (표시이름): 댓글',
-    '',
-    ...commRules(board, me),
-    '- 지금 시각·본편 상황·폰 주인 주변 사람들의 생활이 은근히 비칠 수 있다. 이미 있는 글을 되풀이하지 않는다.',
-  ].filter((x) => x !== '').join('\n');
+const commRuleVars = (board) => ({
+  kind: `${board.anon ? 'Anonymous board' : 'Nickname board'}${board.adult ? ', adult (19+)' : ''}.`,
+  anonRule: board.anon ? '- Anonymous board: every display name is "익명". People don\'t reveal who they are (at most hints only acquaintances would catch). Write crowd authors as "군중".' : '- Nickname board: display name = that person\'s nickname on this board (use the one listed; otherwise invent one and keep it). Crowd authors use nicknames too.',
+  adultRule: board.adult ? '- Adult (19+) board: adult topics are allowed. Everyone who appears is an adult.' : '',
+});
+export function buildBoardMessages({ view, phone, board, cards, recentStory, clock, personaName, posts, prompts }) {
+  const sys = fillPrompt('board', {
+    owner: ownerOf(phone, personaName),
+    board: board.name,
+    ...commRuleVars(board),
+    topic: board.topic ? `Topic and mood: ${board.topic}` : '',
+    cast: commCastLines(view, board) || '(none)',
+    crowd: !board.anon && board.crowd.length ? `Crowd nicknames seen often: ${board.crowd.slice(-12).map((k) => k.name).join(', ')} — reuse them or make new ones.` : '',
+    crowdAuthor: board.anon ? '"군중"' : 'their nickname',
+  }, prompts);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
-    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
-    `[지금 게시판(최신순)]\n${posts.slice(0, 12).map((q) => commPostLine(board, view, phone, q)).join('\n') || '(아직 없음)'}`,
+    nowLine(clock), cardsBlock(cards), storyBlock(recentStory),
+    `[Current board, newest first]\n${posts.slice(0, 12).map((q) => commPostLine(board, view, phone, q)).join('\n') || '(empty)'}`,
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n새 글만 형식대로 써라.` }];
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only the new posts, in the format.` }];
 }
-export function buildCommReactMessages({ view, phone, board, cards, recentStory, clock, personaName, post, kind }) {
+export function buildCommReactMessages({ view, phone, board, cards, recentStory, clock, personaName, post, kind, prompts }) {
   const me = phone.me.nick;
-  const sys = [
-    `너는 커뮤니티 「${board.name}」(${board.anon ? '익명' : '닉네임'}${board.adult ? ', 19+' : ''}) 사람들을 연기한다. 폰 주인은 ${me}(${personaName || phone.me.name}).`,
-    kind === 'post'
-      ? `폰 주인이 방금 글을 올렸다(표시: ${post.shown || commShown(board, view, phone, 'me', '')}). ${board.anon ? '다른 사람들은 글쓴이가 누군지 모른다. ' : ''}추천 수와 댓글 2~6개를 쓴다.`
-      : `폰 주인이 이 글에 댓글을 달았다. 글쓴이나 다른 사람이 답하는 게 자연스러우면 댓글 0~3개. 없으면 "(답 없음)".`,
-    `아는 사람(올 만하면): ${commCastLines(view, board) || '(없음)'}`,
-    '',
-    '출력 형식 — 이 줄들만:',
-    ...(kind === 'post' ? ['[추천] 숫자'] : []),
-    '[댓글] 작성자 (표시이름): 댓글',
-    '',
-    ...commRules(board, me),
-  ].join('\n');
+  const sys = fillPrompt('commReact', {
+    owner: ownerOf(phone, personaName),
+    board: board.name,
+    ...commRuleVars(board),
+    task: kind === 'post'
+      ? `The owner just posted (shown as: ${post.shown || commShown(board, view, phone, 'me', '')}). ${board.anon ? "Others don't know who wrote it. " : ''}Write an upvote count and 2-6 comments.`
+      : 'The owner commented on this post. If the poster or others would naturally answer, write 0-3 comments. Otherwise write only "(답 없음)".',
+    cast: commCastLines(view, board) || '(none)',
+    upLine: kind === 'post' ? '[추천] number' : '',
+  }, prompts);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
-    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
-    `[글] ${commPostLine(board, view, phone, post, { comments: 0 })}`,
-    post.comments.length ? `[댓글 지금까지]\n${post.comments.slice(-15).map((k) => `${k.shown || commShown(board, view, phone, k.from, '')}${board.anon && k.from !== 'crowd' ? `[실제: ${k.from === 'me' ? me : snsName(view, phone, k.from)}]` : ''}: ${k.text}`).join('\n')}` : '',
+    nowLine(clock), cardsBlock(cards), storyBlock(recentStory),
+    `[Post] ${commPostLine(board, view, phone, post, { comments: 0 })}`,
+    post.comments.length ? `[Comments so far]\n${post.comments.slice(-15).map((k) => `${k.shown || commShown(board, view, phone, k.from, '')}${board.anon && k.from !== 'crowd' ? `[실제: ${k.from === 'me' ? me : snsName(view, phone, k.from)}]` : ''}: ${k.text}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only in the format.` }];
 }
 
 // ── 웹(이야기 세계의 인터넷) ──
@@ -1126,116 +1249,59 @@ export function webPeople(view, text) {
   if (!t) return [];
   return Object.values(view.people).filter((p) => !p.auto && [p.name, p.nick, p.handle].some((n) => n && norm(n).length >= 2 && t.includes(norm(n)))).map((p) => p.id);
 }
-const webWorldLine = (phone) => `세계: ${phone.cfg.webWorld || phone.cfg.snsWorld || '본편 이야기와 같은 세계·시대(인물 카드와 최근 장면으로 판단)'}`;
+const webWorld = (phone) => phone.cfg.webWorld || phone.cfg.snsWorld || "the same world and era as the story (judge from the character cards and recent scenes)";
 const webPublic = (view, phone, sns) => {
   const ppl = Object.values(view.people).filter((p) => !p.auto).map((p) => `${p.name}${p.sns && p.handle ? ` (SNS @${p.handle})` : ''}${p.bio ? ` — ${cut(p.bio, 60)}` : ''}`);
   const posts = (sns || []).filter((p) => p.from !== 'me' && view.people[p.from]).slice(0, 5).map((p) => snsPostLine(view, phone, p, { comments: 0 }));
-  return [ppl.length ? `[폰 주인 주변 사람]\n${ppl.join('\n')}` : '', posts.length ? `[그들의 공개 SNS 최근 글]\n${posts.join('\n')}` : ''].filter(Boolean).join('\n\n');
+  return [ppl.length ? `[People around the owner]\n${ppl.join('\n')}` : '', posts.length ? `[Their recent public SNS posts]\n${posts.join('\n')}` : ''].filter(Boolean).join('\n\n');
 };
-const WEB_RULES = [
-  '- 이 이야기 세계 안의 인터넷이다. 실존 사이트 이름을 써도 되고, 이 세계에 있을 만한 사이트를 만들어도 된다.',
-  '- 폰 주인·주변 인물의 이름을 도시·언론사·회사 이름으로 쓰지 않는다. 비밀 조직·비공개 시설·기밀 사건은 그 세계에 공개된 것이 아니면 나오지 않는다(나와도 소문·음모론 수준).',
-  '- 인물에 관한 정보는 그 세계에 공개되어 있을 만한 것만(SNS·기사·공식 소개·남들의 언급). 카드의 비밀·속마음·폰 주인만 아는 일은 나오지 않는다. 대부분의 사람은 검색해도 거의 안 나온다.',
-];
-export function buildSearchMessages({ view, phone, cards, recentStory, clock, personaName, q, sns }) {
-  const me = phone.me.nick;
-  const sys = [
-    `너는 ${me}(${personaName || phone.me.name})의 폰 속 검색 엔진이다. 검색어 「${q}」의 검색 결과 5~7개를 쓴다.`,
-    webWorldLine(phone),
-    '여러 종류를 섞는다: 백과·뉴스·블로그 후기·커뮤니티 글·공식 사이트·쇼핑·지도 등 검색어에 맞게.',
-    '',
-    '출력 형식 — 이 줄들만:',
-    '[결과] 페이지 제목 | 사이트 이름(또는 주소) | 검색 결과에 보이는 요약 한두 문장',
-    '',
-    ...WEB_RULES,
-  ].join('\n');
+export function buildSearchMessages({ view, phone, cards, recentStory, clock, personaName, q, sns, prompts }) {
+  const sys = fillPrompt('search', { owner: ownerOf(phone, personaName), q, world: webWorld(phone) }, prompts);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
-    cards.length ? `[검색어와 관련 있는 인물 — 공개될 만한 것만 쓴다]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    webPublic(view, phone, sns),
-    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
+    nowLine(clock), cardsBlock(cards, 'People related to the query — write only what would be public'),
+    webPublic(view, phone, sns), storyBlock(recentStory),
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n검색어: ${q}\n형식대로만 써라.` }];
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nQuery: ${q}\nWrite only in the format.` }];
 }
-export function buildPageMessages({ view, phone, cards, recentStory, clock, personaName, target, sns }) {
-  const me = phone.me.nick;
-  const what = target.kind === 'news' ? `뉴스 기사 「${target.title}」(${target.site || '언론사'})${target.desc ? ` — ${target.desc}` : ''}`
-    : target.kind === 'addr' ? `주소창에 친 「${target.q}」의 웹페이지`
-      : `검색 결과 「${target.title}」(${target.site || '사이트'})${target.desc ? ` — ${target.desc}` : ''}${target.q ? ` (검색어: ${target.q})` : ''}`;
-  const sys = [
-    `너는 ${me}(${personaName || phone.me.name})의 폰 속 웹 브라우저다. ${what}을 연다. 그 페이지에 보이는 내용을 쓴다.`,
-    webWorldLine(phone),
-    '사이트 성격에 맞게: 백과는 개요·항목, 뉴스는 기사(기자 이름·날짜), 블로그는 1인칭 후기와 사진 설명, 쇼핑은 상품·가격·후기, 커뮤니티는 글과 댓글, 공식 사이트는 소개·메뉴. 400~1200자.',
-    '',
-    '출력 형식:',
-    '[페이지] 제목 | 사이트',
-    '본문 (## 소제목, - 목록, [사진: 설명] 가능. 다른 꾸밈·코드 블록 없이)',
-    '',
-    ...WEB_RULES,
-  ].join('\n');
+export function buildPageMessages({ view, phone, cards, recentStory, clock, personaName, target, sns, prompts }) {
+  const what = target.kind === 'news' ? `the news article 「${target.title}」 (${target.site || 'news outlet'})${target.desc ? ` — ${target.desc}` : ''}`
+    : target.kind === 'addr' ? `the web page for 「${target.q}」 typed into the address bar`
+      : `the search result 「${target.title}」 (${target.site || 'site'})${target.desc ? ` — ${target.desc}` : ''}${target.q ? ` (query: ${target.q})` : ''}`;
+  const sys = fillPrompt('page', { owner: ownerOf(phone, personaName), what, world: webWorld(phone) }, prompts);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
-    cards.length ? `[페이지와 관련 있는 인물 — 공개될 만한 것만 쓴다]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    webPublic(view, phone, sns),
-    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
+    nowLine(clock), cardsBlock(cards, 'People related to the page — write only what would be public'),
+    webPublic(view, phone, sns), storyBlock(recentStory),
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로 페이지를 써라.` }];
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite the page in the format.` }];
 }
-export function buildNewsMessages({ view, phone, recentStory, clock, personaName, news }) {
-  const sys = [
-    `너는 ${phone.me.nick}(${personaName || phone.me.name})의 폰 포털의 뉴스 헤드라인을 채운다. 새 헤드라인 5~8개.`,
-    webWorldLine(phone),
-    '사회·연예·IT·경제·스포츠·날씨·지역 등을 섞는다. 본편에서 일어난 일이 세상에 알려질 만하면(사건·공연·출시 등) 넣을 수 있다. 사적인 일·내부 사정은 넣지 않는다.',
-    ...WEB_RULES,
-    '',
-    '출력 형식 — 이 줄들만:',
-    '[뉴스 -분] 언론사: 제목 | 요약 한 문장      (-분 = 몇 분 전 기사인지 0~600)',
-  ].join('\n');
+export function buildNewsMessages({ view, phone, recentStory, clock, personaName, news, prompts }) {
+  const sys = fillPrompt('news', { owner: ownerOf(phone, personaName), world: webWorld(phone) }, prompts);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}`,
-    webPublic(view, phone, []),
-    recentStory ? `[본편 — 세계·줄거리·최근 장면, 참고용]\n${recentStory}` : '',
-    news.length ? `[이미 있는 헤드라인 — 되풀이하지 않는다]\n${news.slice(0, 15).map((n) => `${n.src}: ${n.title}`).join('\n')}` : '',
+    nowLine(clock), webPublic(view, phone, []), storyBlock(recentStory),
+    news.length ? `[Existing headlines — don't repeat]\n${news.slice(0, 15).map((n) => `${n.src}: ${n.title}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only in the format.` }];
 }
 
 // ── 선톡(먼저 연락) ──
 // 후보: 활동 1 이상인 사람. 출력은 본편 블록과 같은 줄(DM/문자/채널)이라 parseBlock으로 읽는다.
-export function buildProactiveMessages({ view, phone, cards, recentStory, clock, personaName, since }) {
+export function buildProactiveMessages({ view, phone, cards, recentStory, clock, personaName, since, prompts }) {
   const cands = Object.values(view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0);
-  const me = phone.me.nick;
   const last = cands.map((p) => {
     const keys = Object.keys(view.threads).filter((k) => k.endsWith(`:${p.id}`));
     const msgs = keys.flatMap((k) => view.threads[k].map((m) => ({ ...m, k })));
     const lm = msgs.sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0)).slice(-1)[0];
-    return `- ${p.name}(${ACTIVITY[p.activity ?? 2]})${lm ? ` — 마지막: ${lm.at != null ? fmtHM(lm.at) : ''} ${nameOf(view, phone, lm.from)}: ${cut(lm.text, 80)}` : ' — 아직 폰 대화 없음'}`;
+    return `- ${p.name} (${ACTIVITY[p.activity ?? 2]})${lm ? ` — last: ${lm.at != null ? fmtHM(lm.at) : ''} ${nameOf(view, phone, lm.from)}: ${cut(lm.text, 80)}` : ' — no phone chat yet'}`;
   });
   const servers = view.servers.filter((s) => s.members.some((id) => cands.some((p) => p.id === id))).map((s) => `${s.name}(#${s.channels.filter((c) => c.kind === 'text').map((c) => c.name).join(', #')})`);
-  const sys = [
-    `너는 ${me}(${personaName || phone.me.name})의 폰을 지켜보며, 지금 누가 폰 주인에게 먼저 연락할지 정한다.`,
-    `마지막으로 살핀 뒤 이야기 속 시간 ${fmtSpan(since)} 흐름.`,
-    '',
-    '먼저 연락할 사람이 있으면 아래 형식으로만, 없으면 "(없음)" 한 줄만 쓴다:',
-    'DM 이름: 글',
-    '문자 이름: 글',
-    '채널 서버/#채널 이름: 글',
-    '',
-    '- 대부분은 연락하지 않는다. 연락할 이유(약속, 궁금함, 장난, 걱정, 일, 공유하고 싶은 것)가 있는 0~2명만. 한 사람이 2~3줄 나눠 보내도 된다.',
-    '- 활동량이 "자주"인 사람일수록 먼저 연락하기 쉽다. "드물게"는 웬만하면 안 한다.',
-    '- 지금 본편 장면에 폰 주인과 같이 있는 사람은 폰으로 연락하지 않는다. 자는 시간·바쁜 일정이면 안 한다.',
-    '- 메신저에 찍히는 글만. 지문·내레이션 금지. 말투·관계는 카드대로. 폰 주인의 말은 쓰지 않는다.',
-    '- 메신저답게 짧게: 한 줄은 한두 문장(60자 안팎).',
-  ].join('\n');
+  const sys = fillPrompt('proactive', { owner: ownerOf(phone, personaName), since: fmtSpan(since) }, prompts);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}${clock.place ? ` · 폰 주인 위치: ${clock.place}` : ''}`,
-    `[연락할 수 있는 사람]\n${last.join('\n') || '(없음)'}`,
-    servers.length ? `[서버] ${servers.join(' / ')}` : '',
-    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    recentStory ? `[본편 — 세계·줄거리·최근 장면. 누가 같이 있는지 보고 판단]\n${recentStory}` : '',
-    phone.memory.notes.length ? `[폰 기억]\n${phone.memory.notes.slice(-20).map((n) => `- ${n}`).join('\n')}` : '',
+    nowLine(clock, true),
+    `[People who can reach out]\n${last.join('\n') || '(none)'}`,
+    servers.length ? `[Servers] ${servers.join(' / ')}` : '',
+    cardsBlock(cards), storyBlock(recentStory, 'check who is with the owner'), memBlock(phone),
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\n형식대로만 써라.` }];
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only in the format.` }];
 }
 
 // ── 답장 생성 ──
@@ -1277,48 +1343,33 @@ export function threadLines(view, phone, list, { limit = 40 } = {}) {
     const d = dayKey(m.at);
     if (d && d !== day) { day = d; lines.push(`— ${fmtDay(m.at)} —`); }
     const q = m.re ? byId.get(m.re) : null;
-    const quote = q ? `(↪ ${nameOf(view, phone, q.from)}의 "${cut(q.text, 40)}"에 답글) ` : '';
-    const rx = m.react ? ` [반응: ${reactText(view, phone, m.react)}]` : '';
+    const quote = q ? `(↪ reply to ${nameOf(view, phone, q.from)}: "${cut(q.text, 40)}") ` : '';
+    const rx = m.react ? ` [reactions: ${reactText(view, phone, m.react)}]` : '';
     lines.push(`${m.at != null ? `${fmtHM(m.at)} ` : ''}${m.pin ? '📌' : ''}${nameOf(view, phone, m.from)}: ${quote}${cut(m.text, 600)}${rx}`);
   }
   return lines.join('\n');
 }
 
 // 답장 요청 메시지
-export function buildReplyMessages({ view, phone, key, cards, personaText, recentStory, clock, personaName }) {
+export function buildReplyMessages({ view, phone, key, cards, personaText, recentStory, clock, personaName, prompts }) {
   const parts = participants(view, key);
   const t = splitThread(key);
   const title = threadTitle(view, key);
-  const where = t.kind === 'ch' ? `디스코드식 메신저 서버 채널 「${title}」 (여러 명이 보는 단체 채널)` : t.kind === 'sms' ? `휴대폰 문자 (${title})` : `디스코드식 메신저 1:1 DM (${title})`;
+  const where = t.kind === 'ch' ? `the channel 「${title}」 on a Discord-style messenger server (a group channel many people see)` : t.kind === 'sms' ? `phone text messages (SMS) with ${title}` : `a Discord-style messenger 1:1 DM (${title})`;
   const names = parts.map((id) => view.people[id]?.name).filter(Boolean);
-  const sys = [
-    `너는 메신저 속 인물들을 연기한다. 장소: ${where}.`,
-    `답할 수 있는 인물: ${names.join(', ') || '(없음)'}. 상대(폰 주인)는 ${phone.me.nick}(${personaName || phone.me.name})이다. 폰 주인의 말·행동은 절대 쓰지 않는다.`,
-    '',
-    '출력 형식 — 한 줄에 메시지 하나, 다른 글은 쓰지 않는다:',
-    '[+분] 이름: 메시지',
-    '- [+분]은 직전 메시지로부터 흐른 분(0~180). 바로 답하면 [+0] 또는 [+1].',
-    '- 실제 메신저에 찍히는 글만 쓴다. 지문·행동 묘사·내레이션·따옴표 금지. 이모지, ㅋㅋ, 줄임말, 오타 느낌은 인물에 맞게.',
-    '- 메신저답게 짧게: 한 메시지는 보통 한 문장, 길어도 두 문장(60자 안팎). 설명·묘사·속마음을 길게 늘어놓지 않는다. 할 말이 많으면 짧게 끊어 2~4개로 나눈다(합쳐서 최대 6줄).',
-    '- 단체 채널이면 대화에 낄 만한 사람만 답한다.',
-    '- 바빠서·자서·상황상 답하지 않는 게 자연스러우면 "(답 없음)" 한 줄만 쓴다.',
-    '- 인물의 말투·성격·관계를 카드대로 지킨다. 본편에서 이 인물이 모르는 일은 모른다.',
-    '- 메시지 속 @이름은 그 사람을 부른 것이다. 불린 사람은 되도록 답한다. 인물도 @이름으로 다른 사람을 부를 수 있다.',
-    '- 말 대신(또는 말과 함께) 폰 주인의 마지막 메시지에 이모지 반응을 남길 수 있다: 반응 이름: 👍 (한 줄에 이모지 하나).',
-  ].join('\n');
+  const sys = fillPrompt('reply', { owner: ownerOf(phone, personaName), where, names: names.join(', ') || '(none)' }, prompts);
   const pins = (view.threads[key] || []).filter((m) => m.pin);
   const ctx = [
-    `[지금] ${clock.known ? fmtLabel(clock.min) : '시각 미정'}${clock.place ? ` · 폰 주인 위치: ${clock.place}` : ''}`,
-    cards.length ? `[인물]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '',
-    `[폰 주인] ${phone.me.nick}${phone.me.statusMsg ? ` — 상태 메시지 "${phone.me.statusMsg}"` : ''}${phone.me.bio ? `\n소개: ${phone.me.bio}` : ''}${personaText ? `\n${personaText}` : ''}`,
-    recentStory ? `[본편 — 세계·줄거리·최근 장면. 참고용, 이 대화방의 인물이 그 일에 없었으면 모른다]\n${recentStory}` : '',
-    phone.memory.notes.length ? `[폰 기억 — 지난 폰 대화 정리]\n${phone.memory.notes.map((n) => `- ${n}`).join('\n')}` : '',
-    pins.length ? `[이 대화방에 고정된 메시지]\n${pins.slice(-5).map((m) => `- ${nameOf(view, phone, m.from)}: ${cut(m.text, 200)}`).join('\n')}` : '',
-    `[이 대화방 「${title}」 최근 기록]\n${threadLines(view, phone, view.threads[key] || [], { limit: 40 }) || '(아직 없음)'}`,
+    nowLine(clock, true), cardsBlock(cards),
+    `[Phone owner] ${phone.me.nick}${phone.me.statusMsg ? ` — status message "${phone.me.statusMsg}"` : ''}${phone.me.bio ? `\nBio: ${phone.me.bio}` : ''}${personaText ? `\n${personaText}` : ''}`,
+    storyBlock(recentStory, "people in this chat don't know events they weren't part of"),
+    phone.memory.notes.length ? `[Phone memory — summary of past phone chats]\n${phone.memory.notes.map((n) => `- ${n}`).join('\n')}` : '',
+    pins.length ? `[Pinned in this chat]\n${pins.slice(-5).map((m) => `- ${nameOf(view, phone, m.from)}: ${cut(m.text, 200)}`).join('\n')}` : '',
+    `[Recent log of 「${title}」]\n${threadLines(view, phone, view.threads[key] || [], { limit: 40 }) || '(empty)'}`,
   ].filter(Boolean).join('\n\n');
   return [
     { role: 'system', content: sys },
-    { role: 'user', content: `${ctx}\n\n위 대화에 이어서 답할 메시지만 형식대로 써라.` },
+    { role: 'user', content: `${ctx}\n\nContinue the conversation above: write only the reply messages, in the format.` },
   ];
 }
 
@@ -1327,19 +1378,19 @@ export function organizeTargets(phone, keep = 8) {
   const pending = phone.msgs.filter((m) => m.seq > phone.memory.upto).sort((a, b) => a.seq - b.seq);
   return pending.length > keep ? pending.slice(0, pending.length - keep) : [];
 }
-export function buildOrganizeMessages({ view, phone, targets }) {
+export function buildOrganizeMessages({ view, phone, targets, prompts }) {
   const by = {};
   for (const m of targets) (by[m.thread] ||= []).push(m);
-  const body = Object.entries(by).map(([k, list]) => `[${threadTitle(view, k)} — 참가: ${['나', ...participants(view, k).map((id) => view.people[id]?.name)].filter(Boolean).join(', ')}]\n${threadLines(view, phone, list, { limit: 400 })}`).join('\n\n');
+  const body = Object.entries(by).map(([k, list]) => `[${threadTitle(view, k)} — participants: ${['나', ...participants(view, k).map((id) => view.people[id]?.name)].filter(Boolean).join(', ')}]\n${threadLines(view, phone, list, { limit: 400 })}`).join('\n\n');
   return [
-    { role: 'system', content: '폰 메신저 대화를 장기 기억으로 정리한다. 한 줄에 하나, "- " 로 시작. 형식: "- [날짜 시각 · 대화방] 내용". 약속·새로 알게 된 사실·관계나 감정의 변화·중요한 농담이나 별명만 남긴다. 인사·잡담은 버린다. 누가 아는 내용인지(그 대화방 참가자) 드러나게 쓴다. 최대 8줄, 각 줄 120자 이내. 다른 말은 쓰지 않는다.' },
-    { role: 'user', content: `${phone.me.nick}(폰 주인 = "나")의 폰 대화:\n\n${body}` },
+    { role: 'system', content: fillPrompt('organize', {}, prompts) },
+    { role: 'user', content: `Phone chats of ${phone.me.nick} (the phone owner = "나"):\n\n${body}` },
   ];
 }
 export const parseNotes = (text) => String(text || '').split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter((l) => l && l.length > 3).slice(0, 12).map((l) => l.slice(0, 300));
 
 // ── 본편에 넣을 글 ──
-export function buildInjection({ view, phone, fold, clock, personaName, recentLimit = 30, sns = [], comm = [], news = [] }) {
+export function buildInjection({ view, phone, fold, clock, personaName, recentLimit = 30, sns = [], comm = [], news = [], prompts }) {
   const me = personaName || phone.me.name;
   const idxOf = makeIdxOf(fold.ids);
   const lastAssistant = (() => { for (let i = fold.ids.length - 1; i >= 0; i--) if (fold.roles?.[i] === 'assistant') return i; return -1; })();
@@ -1351,45 +1402,42 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
   const fresh = shown.filter((m) => idxOf(m.after, m.afterIdx) >= lastAssistant).length;
   const lines = [
     '<connect_phone>',
-    `[커넥트폰 — ${me}의 폰. 이 채팅과 연결되어 있고, 폰에서 일어난 일은 이 이야기에서 실제로 일어난 일이다]`,
-    `지금: ${clock.known ? `${clock.approx ? '약 ' : ''}${fmtFull(clock.min)} (${fmtLabel(clock.min)})` : '미정'}${clock.place ? ` · 장소: ${clock.place}` : ''}${clock.since ? ` · 마지막 장면 뒤 폰에서 ${fmtSpan(clock.since)} 흐름` : ''}`,
+    `[Connect Phone — ${me}'s phone. It is linked to this chat; what happens on the phone really happens in this story]`,
+    `Now: ${clock.known ? `${clock.approx ? 'about ' : ''}${fmtFull(clock.min)} (${fmtLabel(clock.min)})` : 'not set'}${clock.place ? ` · place: ${clock.place}` : ''}${clock.since ? ` · ${fmtSpan(clock.since)} passed on the phone since the last scene` : ''}`,
   ];
-  if (!clock.known) lines.push(clock.raw ? `(마지막 기록 "${clock.raw}"은 날짜·시각으로 읽지 못했다. 이번 블록에 YYYY-MM-DD HH:MM으로 다시 적는다.)` : '(아직 시각이 정해지지 않았다. 장면에 맞는 날짜·시각을 정해 이번 블록에 적는다.)');
-  if (phone.memory.notes.length) lines.push('', '폰 기억(지난 폰 대화 정리):', ...phone.memory.notes.slice(-30).map((n) => `- ${n}`));
+  if (!clock.known) lines.push(clock.raw ? `(The last record "${clock.raw}" could not be read as a date and time. Write it again in this block as YYYY-MM-DD HH:MM.)` : '(No time has been set yet. Pick a date and time that fits the scene and write it in this block.)');
+  if (phone.memory.notes.length) lines.push('', 'Phone memory (summary of past phone chats):', ...phone.memory.notes.slice(-30).map((n) => `- ${n}`));
   if (shown.length) {
-    lines.push('', `최근 폰 대화(원문${raw.length > shown.length ? `, 앞의 ${raw.length - shown.length}통 생략` : ''}${fresh ? `, 마지막 장면 뒤 ${fresh}통` : ''}):`);
+    lines.push('', `Recent phone chats (verbatim${raw.length > shown.length ? `, ${raw.length - shown.length} earlier omitted` : ''}${fresh ? `, ${fresh} since the last scene` : ''}):`);
     for (const [k, list] of by) {
       const who = ['나', ...participants(view, k).map((id) => view.people[id]?.name)].filter(Boolean);
-      lines.push(`[${threadTitle(view, k)} — 아는 사람: ${who.join(', ')}]`, threadLines(view, phone, list, { limit: recentLimit }).replace(/^(\d\d:\d\d )?나:/gm, `$1${me}:`));
+      lines.push(`[${threadTitle(view, k)} — known to: ${who.join(', ')}]`, threadLines(view, phone, list, { limit: recentLimit }).replace(/^(\d\d:\d\d )?나:/gm, `$1${me}:`));
     }
   }
   // SNS·커뮤니티·웹·뉴스: 원문 대신 줄거리로 정리한 "폰 흐름" + 아직 정리 전인 것 짧게
-  if (phone.comm.boards.length) lines.push('', `커뮤니티 게시판: ${phone.comm.boards.map((b) => `${b.name}(${b.anon ? '익명' : '닉네임'}${b.adult ? '·19+' : ''})`).join(', ')}`);
-  if (phone.flow.lines.length) lines.push('', `폰 흐름(SNS·커뮤니티·웹·뉴스에서 있었던 일 — SNS·뉴스는 공개, "(나만 앎)"은 ${me}만, 익명 글의 실제 작성자는 본인만 안다):`, ...phone.flow.lines.slice(-10).map((l) => `- ${l}`));
+  if (phone.comm.boards.length) lines.push('', `Community boards: ${phone.comm.boards.map((b) => `${b.name}(${b.anon ? '익명' : '닉네임'}${b.adult ? '·19+' : ''})`).join(', ')}`);
+  if (phone.flow.lines.length) lines.push('', `Phone flow (what happened on SNS, community, web and news — SNS and news are public; "(나만 앎)" is known only to ${me}; the real author of an anonymous post is known only to them):`, ...phone.flow.lines.slice(-10).map((l) => `- ${l}`));
   const brief = flowBrief(view, phone, flowPending(phone, sns, comm, news));
-  if (brief.length) lines.push('', '폰 새 소식(아직 정리 전):', ...brief);
+  if (brief.length) lines.push('', 'New on the phone (not summarized yet):', ...brief);
   lines.push(
     '',
-    '규칙:',
-    '- 장면은 위 "지금" 시각·장소에서 이어진다. 폰에서 흐른 시간을 건너뛰지 말고 반영한다.',
-    '- 각 폰 대화는 거기 있던 사람만 안다. 없던 인물은 내용을 모른다.',
-    '- 폰에서 한 약속은 약속일 뿐, 이미 이행된 것이 아니다.',
-    '- 블록에 쓰는 폰 메시지(DM·문자·채널)는 실제 메신저처럼 짧게(한두 문장).',
+    fillPrompt('inject', { owner: me }, prompts),
     '',
+    // 기록 형식은 읽는 쪽이 그대로 찾으므로 지침 편집에서 빼 둔다
     ...(fold.storyGroup ? [
-      '기록 — 시간·장소는 스토리그룹 상태 블록(<state_update>)의 시간·장소 줄을 커넥트폰도 함께 읽는다(시계는 하나). 그 줄의 시간은 위 "지금"(폰에서 흐른 시간 포함)에서 이어서, "2026년 3월 14일(토) 23:40"처럼 시:분까지 적는다.',
-      '이번 응답에서 폰으로 메시지가 오갔거나, SNS·커뮤니티에 글이나 뉴스가 올라왔거나, 상태가 바뀌었을 때만, 응답 맨 끝에 아래 블록을 따로 붙인다(화면에서는 숨겨진다). 없으면 붙이지 않는다:',
+      'Record — Connect Phone also reads the time and place lines of the Story Group state block (<state_update>); there is one clock. Continue that time from "Now" above (including time passed on the phone) and write it down to hour:minute, like "2026년 3월 14일(토) 23:40".',
+      'Only if phone messages were exchanged, a post or news went up on SNS or a community, or a status changed in this response, append the block below at the very end of the response (hidden on screen). Otherwise don\'t:',
       '<connect>',
-      `DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문 | 뉴스 언론사: 제목 | 요약   (한 줄에 하나)`,
-      '상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름   (바뀌었을 때만)',
+      `DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문 | 뉴스 언론사: 제목 | 요약   (one per line)`,
+      '상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름   (only when changed)',
       '</connect>',
     ] : [
-      '기록 — 응답 맨 끝에 아래 블록을 붙인다(화면에서는 숨겨진다):',
+      'Record — append this block at the very end of the response (hidden on screen):',
       '<connect>',
-      '시간: YYYY-MM-DD HH:MM  ← 이번 응답이 끝나는 시점. 필수',
-      `장소: ${me}가 있는 곳`,
-      `(이번 응답에서 폰으로 메시지가 오갔거나 SNS·커뮤니티에 글이나 뉴스가 올라왔을 때만, 한 줄에 하나) DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문 | 뉴스 언론사: 제목 | 요약`,
-      '(바뀌었을 때만) 상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름',
+      '시간: YYYY-MM-DD HH:MM  ← when this response ends. Required',
+      `장소: where ${me} is`,
+      `(only if phone messages were exchanged or a post or news went up on SNS or a community in this response; one per line) DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문 | 뉴스 언론사: 제목 | 요약`,
+      '(only when changed) 상태 이름: 온라인|자리비움|방해금지|오프라인 메시지 | 보이스 서버/#채널: 이름, 이름',
       '</connect>',
     ]),
     '</connect_phone>',
@@ -1439,6 +1487,7 @@ const cleanSettings = (s = {}) => ({
   temperature: Math.min(2, Math.max(0, Number.isFinite(Number(s.temperature)) ? Number(s.temperature) : DEFAULTS.temperature)),
   maxTokens: clampInt(s.maxTokens, 200, 8000, DEFAULTS.maxTokens),
   defaultTheme: s.defaultTheme ? cleanTheme(s.defaultTheme) : null,
+  prompts: cleanPrompts(s.prompts),
 });
 
 export function start(api) {
@@ -1663,7 +1712,7 @@ export function start(api) {
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
     const cards = await cardsFor(c, snsCast(c.view).map((x) => x.id).filter((id) => c.phone.people[id]?.characterId || c.phone.people[id]?.note), user);
-    const text = await callLLM(user, buildFeedMessages({ view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName)), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings);
+    const text = await callLLM(user, buildFeedMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName)), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings);
     const posts = parseFeed(text);
     if (!posts.length) { log('info', `피드 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -1700,7 +1749,7 @@ export function start(api) {
     if (!post) return;
     const ids = [...new Set([post.from, ...post.comments.map((k) => k.from), ...castIds(c)].filter((x) => x && x !== 'me' && c.view.people[x]))];
     const cards = await cardsFor(c, ids, user);
-    const text = await callLLM(user, buildReactMessages({ view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings);
+    const text = await callLLM(user, buildReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings);
     const r = parseReactions(text);
     await serial(user, async () => {
       const cc = await ctxOf(chatId, user);
@@ -1757,7 +1806,7 @@ export function start(api) {
     if (!board) throw new Error('게시판을 찾지 못했습니다.');
     const ids = Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id);
     const cards = await cardsFor(c, ids, user);
-    const text = await callLLM(user, buildBoardMessages({ view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, posts: c.comm.filter((q) => q.board === boardId) }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) });
+    const text = await callLLM(user, buildBoardMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, posts: c.comm.filter((q) => q.board === boardId) }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) });
     const posts = parseBoard(text);
     if (!posts.length) { log('info', `게시판 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -1797,7 +1846,7 @@ export function start(api) {
     const ids = [...new Set([post.from, ...post.comments.map((k) => k.from)].filter((x) => x && x !== 'me' && c.view.people[x] && !c.view.people[x].auto))];
     const more = Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id);
     const cards = await cardsFor(c, [...new Set([...ids, ...more])], user);
-    const text = await callLLM(user, buildCommReactMessages({ view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings);
+    const text = await callLLM(user, buildCommReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings);
     const r = parseCommReactions(text);
     await serial(user, async () => {
       const cc = await ctxOf(chatId, user);
@@ -1835,7 +1884,7 @@ export function start(api) {
     const srch = c.phone?.web.searches.find((x) => x.id === searchId);
     if (!srch) return;
     const cards = await webCards(c, srch.q, user);
-    const text = await callLLM(user, buildSearchMessages({ view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, q: srch.q, sns: c.sns }), settings);
+    const text = await callLLM(user, buildSearchMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, q: srch.q, sns: c.sns }), settings);
     const results = parseResults(text);
     if (!results.length) { log('info', `검색 결과를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('검색 결과를 읽지 못했습니다. 다시 검색해 주세요.'); }
     await serial(user, async () => {
@@ -1854,7 +1903,7 @@ export function start(api) {
     if (!pg) return;
     const kind = pg.key.startsWith('n:') ? 'news' : pg.key.startsWith('a:') ? 'addr' : 'search';
     const cards = await webCards(c, `${pg.title} ${pg.desc} ${pg.q}`, user);
-    const text = await callLLM(user, buildPageMessages({ view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, target: { kind, title: pg.title, site: pg.site, desc: pg.desc, q: pg.q }, sns: c.sns }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) });
+    const text = await callLLM(user, buildPageMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, target: { kind, title: pg.title, site: pg.site, desc: pg.desc, q: pg.q }, sns: c.sns }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) });
     const r = parsePage(text);
     if (!r.body) { log('info', `페이지를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('페이지를 읽지 못했습니다. 다시 불러와 주세요.'); }
     await serial(user, async () => {
@@ -1872,7 +1921,7 @@ export function start(api) {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
-    const text = await callLLM(user, buildNewsMessages({ view: c.view, phone: c.phone, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, news: c.news }), settings);
+    const text = await callLLM(user, buildNewsMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, news: c.news }), settings);
     const list = parseNews(text);
     if (!list.length) { log('info', `뉴스를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('뉴스를 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -1896,7 +1945,7 @@ export function start(api) {
     if (!c.phone) return;
     const pend = flowPending(c.phone, c.sns, c.comm, c.news);
     if (pend.count < min) return;
-    const text = await callLLM(user, buildFlowMessages({ phone: c.phone, personaName: c.personaName, input: flowInput(c.view, c.phone, pend), clock: c.clock }), { ...settings, temperature: 0.4 });
+    const text = await callLLM(user, buildFlowMessages({ prompts: settings.prompts, phone: c.phone, personaName: c.personaName, input: flowInput(c.view, c.phone, pend), clock: c.clock }), { ...settings, temperature: 0.4 });
     const lines = parseNotes(text);
     if (!lines.length) { log('info', `흐름을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('폰 흐름을 정리하지 못했습니다.'); }
     await serial(user, async () => {
@@ -1933,7 +1982,7 @@ export function start(api) {
     if (force && !targets.length) throw new Error('새로 정리할 본편이 없습니다.');
     if (!targets.length || (!force && targets.length < (c.phone.cfg.storyEvery || Infinity))) return;
     const world = await worldInfo(chatId, user);
-    const text = await callLLM(user, buildStoryMessages({ story: c.phone.story, targets, world, personaName: c.personaName, chatName: c.chat.name || '' }), { ...settings, temperature: 0.3, maxTokens: Math.max(settings.maxTokens, 2000) });
+    const text = await callLLM(user, buildStoryMessages({ prompts: settings.prompts, story: c.phone.story, targets, world, personaName: c.personaName, chatName: c.chat.name || '' }), { ...settings, temperature: 0.3, maxTokens: Math.max(settings.maxTokens, 2000) });
     const r = parseStory(text);
     if (!r.plot.length) { log('info', `본편 기억을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('본편 기억을 정리하지 못했습니다.'); }
     const last = targets[targets.length - 1];
@@ -1954,7 +2003,7 @@ export function start(api) {
     const ids = Object.values(c.view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0).sort((a, b) => b.activity - a.activity).map((p) => p.id);
     if (!ids.length) return;
     const cards = await cardsFor(c, ids, user);
-    const text = await callLLM(user, buildProactiveMessages({ view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, since }), settings);
+    const text = await callLLM(user, buildProactiveMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, since }), settings);
     if (/^\s*\(?\s*없음\s*\)?\s*$/.test(text.trim())) return;
     const lines = parseBlock(text).filter((x) => x.k === 'msg');
     await serial(user, async () => {
@@ -2054,7 +2103,7 @@ export function start(api) {
         cards.push({ name: p.name, text: [p.nick !== p.name ? `닉네임: ${p.nick}` : '', card ? cardText(card) : '', p.note ? `메모: ${p.note}` : ''].filter(Boolean).join('\n') || '(정보 없음 — 이름과 대화 흐름에 맞게)' });
       }
       const personaText = c.persona?.description ? `페르소나: ${str(c.persona.description, 800)}` : '';
-      const messages = buildReplyMessages({ view: c.view, phone: c.phone, key, cards, personaText, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName)), clock: c.clock, personaName: c.personaName });
+      const messages = buildReplyMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, key, cards, personaText, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName)), clock: c.clock, personaName: c.personaName });
       const text = await callLLM(user, messages, settings);
       const lines = parseReply(text, c.view, parts);
       if (!lines.length && !/답\s*없음/.test(text)) log('info', `답장 줄을 읽지 못함: ${text.slice(0, 120)}`);
@@ -2108,7 +2157,7 @@ export function start(api) {
       if (!force && pending < settings.organizeAt) return { skipped: true };
       const targets = organizeTargets(c.phone, force ? 0 : 8);
       if (!targets.length) return { skipped: true };
-      const text = await callLLM(user, buildOrganizeMessages({ view: c.view, phone: c.phone, targets }), { ...settings, temperature: 0.3 });
+      const text = await callLLM(user, buildOrganizeMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, targets }), { ...settings, temperature: 0.3 });
       const notes = parseNotes(text);
       const upto = targets[targets.length - 1].seq;
       await serial(user, async () => {
@@ -2350,7 +2399,7 @@ export function start(api) {
       const settings = await loadSettings(user);
       const c = await ctxOf(chatId, user);
       if (!c.phone) return { text: '' };
-      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm, news: c.news }) };
+      return { text: buildInjection({ prompts: settings.prompts, view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm, news: c.news }) };
     },
     async saveTheme({ chatId, theme, asDefault }, user) {
       return serial(user, async () => {
@@ -2613,6 +2662,18 @@ export function start(api) {
       connCache.delete(user); // 새로 만든 연결도 보이게
       return { settings: await loadSettings(user), connections: (await connList(user)).map((x) => ({ id: x.id, name: x.name, model: x.model || '' })) };
     },
+    // 지침: 기본값·설명·지금 덮어쓴 것
+    async prompts(_p, user) {
+      return { defaults: PROMPTS, info: PROMPT_INFO, current: (await loadSettings(user)).prompts };
+    },
+    async savePrompt({ key, text }, user) {
+      if (!PROMPTS[key]) throw new Error('unknown prompt');
+      const cur = await loadSettings(user);
+      const prompts = { ...cur.prompts, [key]: text == null ? '' : String(text) };
+      const s = cleanSettings({ ...cur, prompts });
+      await writeJson(SETTINGS, s, user);
+      return { current: s.prompts };
+    },
     async saveSettings({ settings }, user) {
       const s = cleanSettings({ ...(await loadSettings(user)), ...settings });
       await writeJson(SETTINGS, s, user);
@@ -2656,7 +2717,7 @@ export function start(api) {
       const c = await ctxOf(chatId, user, { msgs: cutToPrompt(all, messages, context.generationType) });
       if (!c.phone) return messages;
       const persona = context.personaId ? await personaOf(user, context.personaId) : null;
-      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm, news: c.news });
+      const text = buildInjection({ prompts: settings.prompts, view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm, news: c.news });
       return [...messages, { role: 'system', content: text }];
     } catch (e) {
       if (e?.name === 'AbortError') throw e;

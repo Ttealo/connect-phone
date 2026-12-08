@@ -122,8 +122,8 @@ test('본편에 넣는 글: 지금 시각·아는 사람·기록 방법', () => 
   const f = foldChat(chat());
   const v = buildView(phone, f, '하루');
   const text = buildInjection({ view: v, phone, fold: f, clock: clockNow(f, phone), personaName: '하루' });
-  assert.match(text, /지금: 2026-03-14 23:50/);
-  assert.match(text, /\[DM 콜백 — 아는 사람: 나, 콜백\]/);
+  assert.match(text, /Now: 2026-03-14 23:50/);
+  assert.match(text, /\[DM 콜백 — known to: 나, 콜백\]/);
   assert.match(text, /23:45 하루: 나 왔어/);
   assert.match(text, /<connect>\n시간: YYYY-MM-DD HH:MM/);
 });
@@ -179,8 +179,8 @@ test('스토리그룹 상태 블록: 시간·장소를 같은 시계로', () => 
   assert.equal(fmtFull(clock.min), '2026-11-15 21:35');
   const view = buildView(phone, f, '하루');
   const text = buildInjection({ view, phone, fold: f, clock, personaName: '하루', recentLimit: 30 });
-  assert.match(text, /지금: 2026-11-15 21:35/);
-  assert.match(text, /스토리그룹 상태 블록/);
+  assert.match(text, /Now: 2026-11-15 21:35/);
+  assert.match(text, /Story Group state block/);
   assert.doesNotMatch(text, /시간: YYYY-MM-DD HH:MM/);
   // 답장 생성에 넘기는 본편 글에서는 상태 블록을 뺀다
   assert.equal(stripBlocks('본문\n<state_update>\n시간: x\n</state_update>'), '본문');
@@ -203,7 +203,7 @@ test('SNS: 본편 블록·피드 줄·반응 줄', async () => {
   assert.deepEqual(feed.map((p) => [p.from, p.src]), [['me', 'phone'], ['c:cb', 'story']]);
   assert.deepEqual(cleanTheme({ style: 'cartoon', palette: 'peach', frame: 'nope' }).frame, 'silver');
   const inj = buildInjection({ view, phone, fold: f, clock: clockNow(f, phone), personaName: '하루', sns: feed });
-  assert.match(inj, /폰 새 소식\(아직 정리 전\):\n- \[SNS\] 하루: 야식/);
+  assert.match(inj, /New on the phone \(not summarized yet\):\n- \[SNS\] 하루: 야식/);
   assert.match(inj, /SNS 이름: 글 \[사진: 설명\]/);
 });
 
@@ -266,12 +266,12 @@ test('메신저: 답글·반응·고정이 보기·기록·답장 요청에 들�
   assert.deepEqual(m1.react, { '👍': ['c:cb'] });
   assert.ok(!cleanPhone(phone).marks.bad);
   const lines = threadLines(v, phone, dm);
-  assert.match(lines, /📌하루: 나 왔어 \[반응: 👍 콜백\]/);
-  assert.match(lines, /콜백: \(↪ 하루의 "나 왔어"에 답글\) @하루 왜 이제 와/);
+  assert.match(lines, /📌하루: 나 왔어 \[reactions: 👍 콜백\]/);
+  assert.match(lines, /콜백: \(↪ reply to 하루: "나 왔어"\) @하루 왜 이제 와/);
   const req = buildReplyMessages({ view: v, phone, key: 'dm:c:cb', cards: [], personaText: '', recentStory: '', clock: { known: false }, personaName: '하루' });
-  assert.match(req[0].content, /반응 이름: 👍/);
-  assert.match(req[0].content, /@이름/);
-  assert.match(req[1].content, /고정된 메시지\]\n- 하루: 나 왔어/);
+  assert.match(req[0].content, /반응 Name: 👍/);
+  assert.match(req[0].content, /@Name/);
+  assert.match(req[1].content, /Pinned in this chat\]\n- 하루: 나 왔어/);
   const r = parseReply('반응 콜백: 😂\n[+1] 콜백: ㅋㅋ 알았어\n반응 아무개: 👍\n반응 콜백: abc', v, ['c:cb']);
   assert.deepEqual(r.map((x) => [x.from, x.react || '', x.text]), [['c:cb', '😂', ''], ['c:cb', '', 'ㅋㅋ 알았어']]);
 });
@@ -304,10 +304,30 @@ test('폰 흐름·본편 기억: 정리 전 소식·대상·읽기·배경', asy
   phone.story.plot = ['하루가 지각했다'];
   phone.flow.lines = ['23:40 · [SNS] 콜백이 하루 야식 글에 "또?"', '23:41 · [웹] 하루가 콜백을 검색 (나만 앎)'];
   const ctx = storyContext(phone, '하루: 안녕');
-  assert.equal(ctx, '(세계)\n- 서울\n\n(지금까지 줄거리)\n- 하루가 지각했다\n\n(폰 안 최근 흐름 — SNS·커뮤니티·뉴스)\n- 23:40 · [SNS] 콜백이 하루 야식 글에 "또?"\n\n(최근 장면 원문)\n하루: 안녕');
+  assert.equal(ctx, '(World)\n- 서울\n\n(Plot so far)\n- 하루가 지각했다\n\n(Recent flow on the phone — SNS, community, news)\n- 23:40 · [SNS] 콜백이 하루 야식 글에 "또?"\n\n(Recent scenes, verbatim)\n하루: 안녕');
   assert.equal(storyContext(cleanPhone({}, 'c2'), ''), '');
   // 답장 지침: 메신저처럼 짧게
   const sys = buildReplyMessages({ view, phone, key: 'dm:c:cb', personaName: '하루', cards: {}, recentStory: ctx, clock: { known: false } }).map((m) => m.content).join('\n');
-  assert.match(sys, /한 메시지는 보통 한 문장/);
-  assert.match(sys, /\[본편 — 세계·줄거리·최근 장면[^\n]*\n\(세계\)\n- 서울/);
+  assert.match(sys, /usually one sentence per message/);
+  assert.match(sys, /\[Story — world, plot, recent scenes[^\n]*\n\(World\)\n- 서울/);
+});
+
+test('지침: 영문 기본값·자리 채우기·덮어쓰기', async () => {
+  const { PROMPTS, PROMPT_INFO, fillPrompt, cleanPrompts, buildNewsMessages } = await import('../src/core.js');
+  assert.deepEqual(Object.keys(PROMPT_INFO).sort(), Object.keys(PROMPTS).sort());
+  for (const [k, t] of Object.entries(PROMPTS)) {
+    assert.doesNotMatch(t, /[가-힣]{2,}(?:다|요)\./, `${k}: 지침은 영문`);
+    for (const v of t.match(/\{\{(\w+)\}\}/g) || []) assert.ok(v.slice(2, -2) in PROMPT_INFO[k].vars, `${k}: ${v} 설명`);
+  }
+  // 자리만 있는 줄은 값이 비면 빠지고, 줄 안의 자리는 빈 글자로
+  const t = fillPrompt('feed', { owner: '하루', cast: '[자주] 콜백', crowd: '', snsWorld: '', count: '2-3' });
+  assert.match(t, /^You fill the SNS feed on 하루's phone/);
+  assert.match(t, /people the owner follows\.\nWho can post[^\n]*: \[자주\] 콜백\nWrite 2-3 new posts/);
+  // 덮어쓰기: 있으면 그걸, 비었으면 기본값
+  assert.equal(fillPrompt('organize', {}, { organize: 'Short. {{x}}\n{{x}}\nEnd' }), 'Short. \nEnd');
+  assert.equal(fillPrompt('organize', {}, { organize: '  ' }), PROMPTS.organize);
+  assert.deepEqual(cleanPrompts({ organize: PROMPTS.organize, flow: 'Mine', nope: 'x', reply: 3 }), { flow: 'Mine' });
+  const phone = cleanPhone({ me: { name: '하루', nick: '하루' } }, 'c1');
+  const msgs = buildNewsMessages({ view: buildView(phone, foldChat([]), '하루'), phone, recentStory: '', clock: { known: false }, personaName: '하루', news: [], prompts: { news: 'Headlines for {{owner}} in {{world}}.' } });
+  assert.match(msgs[0].content, /^Headlines for 하루 in the same world and era as the story/);
 });

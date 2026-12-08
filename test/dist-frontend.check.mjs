@@ -272,7 +272,7 @@ ok(/본편 기억\(폰 안 생성에 쓰는 세계·줄거리\)/.test(text()) &&
 click('.cp-chip', '20메시지'); await wait(60);
 ok([...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '20메시지'), '설정: 본편 기억 주기 바꾸기');
 // 서랍: 본편 기억·폰 흐름 칸
-ok(/본편 기억 — 폰 안 생성/.test(tabRoot.textContent) && /폰 흐름 \(0줄\)/.test(tabRoot.textContent) && tabRoot.querySelectorAll('textarea').length === 4, '서랍: 본편 기억·폰 흐름 고치기 칸');
+ok(/본편 기억 — 폰 안 생성/.test(tabRoot.textContent) && /폰 흐름 \(0줄\)/.test(tabRoot.textContent) && tabRoot.querySelectorAll('textarea').length === 5, '서랍: 본편 기억·폰 흐름 고치기 칸');
 // 폰을 끄면(본편으로) 정리 전 소식을 한 번 정리
 asked.length = 0;
 actionClick(); await wait(60);
@@ -280,5 +280,20 @@ ok(asked.includes('recap'), '폰 끄기: 폰 흐름 정리 요청');
 asked.length = 0;
 actionClick(); await wait(60);
 ok(!asked.includes('recap'), '폰 켜기: 정리 요청 없음');
+// 서랍: 지침 고쳐 쓰기·되돌리기
+await wait(60);
+const dsel = () => [...tabRoot.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'reply'));
+ok(dsel() && dsel().options.length === 13 && /You play the people inside a phone messenger/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 지침 목록·영문 기본값');
+const dsel2 = dsel(); for (const o of dsel2.options) { if (o.selected) o.removeAttribute('selected'); if (o.value === 'flow') o.setAttribute('selected', ''); } dsel2.dispatchEvent(new window.Event('change'));
+await wait(30);
+let pta = [...tabRoot.querySelectorAll('textarea')].at(-1);
+ok(/You turn what happened inside a phone into story flow/.test(pta.value) && /\{\{owner\}\} 폰 주인/.test(tabRoot.textContent), '서랍: 지침 바꿔 보기·자리 설명');
+pta.value = 'My flow rule for {{owner}}'; pta.dispatchEvent(new window.Event('input'));
+[...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '지침 저장').dispatchEvent(new window.Event('click', { bubbles: true }));
+await wait(80);
+ok([...dsel().options].find((o) => o.value === 'flow').textContent.endsWith('✎ 고침') && [...tabRoot.querySelectorAll('textarea')].at(-1).value === 'My flow rule for {{owner}}', '서랍: 지침 저장·고침 표시');
+[...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '기본값으로').dispatchEvent(new window.Event('click', { bubbles: true }));
+await wait(80);
+ok(!/✎/.test([...dsel().options].find((o) => o.value === 'flow').textContent) && /story flow/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 기본값으로 되돌리기');
 teardown?.();
 console.log(`화면 점검 ${n}개 통과`);

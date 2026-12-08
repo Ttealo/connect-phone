@@ -91,10 +91,10 @@ test('연결 → DM → 답장 → 시간 → 본편 주입 → 블록 숨김', 
   // 본편 주입
   const out = await h.handlers.intercept([{ role: 'user', content: 'x', __isChatHistory: true, sourceMessageId: 'a1' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal', personaId: 'p1' });
   const inj = out.at(-1).content;
-  assert.match(inj, /지금: 2026-03-14 23:43/);
-  assert.match(inj, /마지막 장면 뒤 폰에서 3분 흐름/);
+  assert.match(inj, /Now: 2026-03-14 23:43/);
+  assert.match(inj, /3분 passed on the phone since the last scene/);
   assert.match(inj, /23:43 콜백: 판 다 식었다/);
-  assert.match(inj, /아는 사람: 나, 콜백/);
+  assert.match(inj, /known to: 나, 콜백/);
   // 다음 본편 응답이 새 시각을 적으면 그게 기준
   h.messages.chat1.push({ id: 'u2', role: 'user', content: '들어감' }, { id: 'a2', role: 'assistant', content: '본문\n<connect>\n시간: 23:55\n</connect>' });
   s = await h.ask('state', { chatId: 'chat1' });
@@ -148,7 +148,7 @@ test('기억 정리: 정리된 줄은 본편에 늘 들어가고 원문에서 �
   assert.equal(s.memory.pending, 0);
   const out = await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' });
   const inj = out.at(-1).content;
-  assert.match(inj, /폰 기억\(지난 폰 대화 정리\):\n- \[3\/14 23:4x · DM 콜백\] 토요일 밤 세션/);
+  assert.match(inj, /Phone memory \(summary of past phone chats\):\n- \[3\/14 23:4x · DM 콜백\] 토요일 밤 세션/);
   assert.doesNotMatch(inj, /메시지 0/);
 });
 
@@ -197,7 +197,7 @@ test('SNS: 새로고침·내 글 반응·본편 글 좋아요/댓글·테마', a
   assert.deepEqual(s.sns.find((p) => p.id === story.id).comments.map((k) => k.from), ['me', 'c:cb']);
   // 본편 주입에 SNS
   const out = await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' });
-  assert.match(out.at(-1).content, /폰 새 소식\(아직 정리 전\):[\s\S]*- \[SNS\] 하루: 야식 먹는 중 \[사진: 컵라면\] \(새 댓글 1\)/);
+  assert.match(out.at(-1).content, /New on the phone \(not summarized yet\):[\s\S]*- \[SNS\] 하루: 야식 먹는 중 \[사진: 컵라면\] \(새 댓글 1\)/);
   // 테마: 폰마다 + 기본값
   s = await h.ask('saveTheme', { chatId: 'chat1', theme: { style: 'cartoon', palette: 'peach', frame: 'pink' }, asDefault: true });
   assert.deepEqual([s.theme.style, s.theme.palette, s.theme.frame], ['cartoon', 'peach', 'pink']);
@@ -211,8 +211,8 @@ test('조연·군중·선톡·자동 갱신(이야기 시간 기준)', async () 
   const asked = [];
   h.api.generate.quiet = async (req) => {
     const sys = req.messages[0].content;
-    if (/SNS 피드를 채운다/.test(sys)) { asked.push({ k: 'feed', sys }); return { content: '[글 -10] 망고: 고양이 밥 줌\n[글 -3] 편의점알바: 오늘 폐기 많다\n[댓글] 지나가던사람: ㅋㅋ' }; }
-    if (/먼저 연락할지/.test(sys)) { asked.push({ k: 'dm', sys, user: req.messages[1].content }); return { content: 'DM 콜백: 야 자냐\nDM 콜백: 아니 그냥\nDM 하루: 내가 보낸 척\n문자 없는사람: 누구게' }; }
+    if (/fill the SNS feed/.test(sys)) { asked.push({ k: 'feed', sys }); return { content: '[글 -10] 망고: 고양이 밥 줌\n[글 -3] 편의점알바: 오늘 폐기 많다\n[댓글] 지나가던사람: ㅋㅋ' }; }
+    if (/contacts the owner first/.test(sys)) { asked.push({ k: 'dm', sys, user: req.messages[1].content }); return { content: 'DM 콜백: 야 자냐\nDM 콜백: 아니 그냥\nDM 하루: 내가 보낸 척\n문자 없는사람: 누구게' }; }
     return { content: '(답 없음)' };
   };
   start(h.api);
@@ -227,8 +227,8 @@ test('조연·군중·선톡·자동 갱신(이야기 시간 기준)', async () 
   const wait = async (pred) => { for (let i = 0; i < 200; i++) { const x = await h.ask('state', { chatId: 'chat1' }); if (pred(x)) return x; await new Promise((r) => setTimeout(r, 5)); } throw new Error('시간 초과'); };
   s = await wait((x) => x.sns.length && !x.snsBusy.length);
   assert.deepEqual(s.sns.map((p) => p.from), [mango.id]);
-  assert.match(asked[0].sys, /\[자주\] 콜백, 망고\(@mango_cat\)·조연/);
-  assert.match(asked[0].sys, /군중\(이름 모를 계정\)은 쓰지 않는다/);
+  assert.match(asked[0].sys, /\[자주\] 콜백, 망고\(@mango_cat\) \(supporting\)/);
+  assert.match(asked[0].sys, /No crowd \(unnamed\) accounts/);
   // 군중 보통 → 군중 목록에 남고, 숨기면 사라짐
   await h.ask('saveCfg', { chatId: 'chat1', cfg: { crowd: 2 } });
   await h.ask('snsRefresh', { chatId: 'chat1' });
@@ -254,7 +254,7 @@ test('조연·군중·선톡·자동 갱신(이야기 시간 기준)', async () 
     await h.ask('skip', { chatId: 'chat1', minutes: 90 }); // 90분 → 둘 다 때가 됨
     s = await wait((x) => x.threads['dm:c:cb']?.some((m) => m.text === '야 자냐') && !x.snsBusy.length);
     assert.deepEqual(asked.map((a) => a.k).sort(), ['dm', 'feed']);
-    assert.match(asked.find((a) => a.k === 'dm').sys, /이야기 속 시간 1시간 30분 흐름/);
+    assert.match(asked.find((a) => a.k === 'dm').sys, /Story time since the last check: 1시간 30분/);
     // 나인 척 쓴 줄, 모르는 사람 줄은 버림. 시계는 그대로
     assert.deepEqual(s.threads['dm:c:cb'].filter((m) => m.src === 'phone').map((m) => m.text), ['야 자냐', '아니 그냥']);
     assert.equal(s.clock.since, 90);
@@ -278,10 +278,10 @@ test('커뮤니티: 게시판·익명/닉네임·반응·본편 글·주입·자
   const asked = [];
   h.api.generate.quiet = async (req) => {
     const sys = req.messages[0].content;
-    if (/익명 게시판」 게시판을 채운다/.test(sys) || /「익명 게시판」 게시판/.test(sys)) { asked.push({ k: 'anon', sys }); return { content: '[글 -30] 콜백 (익명): 요즘 일이 손에 안 잡힘\n누가 자꾸 생각나서\n[추천] 7\n[댓글] 군중 (군중): 연애네\n[댓글] 하루 (익명): 나인 척\n[글 -5] 군중 (익명): 야식 추천 좀' }; }
-    if (/게시판을 채운다/.test(sys)) { asked.push({ k: 'nick', sys }); return { content: '[글 -20] 콜백 (판사님GM): 이번 캠페인 후기\n다들 고생함\n[댓글] 주사위중독 (주사위중독): ㄱㅅㄱㅅ\n[글 -2] 룰북수집가 (룰북수집가): 새 룰북 삼' }; }
-    if (/방금 글을 올렸다/.test(sys)) { asked.push({ k: 'react', sys }); return { content: '[추천] 5\n[댓글] 콜백 (익명): 이거 누구냐 ㅋㅋ\n[댓글] 군중 (익명): ㅇㅈ' }; }
-    if (/댓글을 달았다/.test(sys)) { asked.push({ k: 'reply', sys }); return { content: '[댓글] 콜백 (판사님GM): ㅇㅇ 다음 주' }; }
+    if (/「익명 게시판」 board/.test(sys)) { asked.push({ k: 'anon', sys }); return { content: '[글 -30] 콜백 (익명): 요즘 일이 손에 안 잡힘\n누가 자꾸 생각나서\n[추천] 7\n[댓글] 군중 (군중): 연애네\n[댓글] 하루 (익명): 나인 척\n[글 -5] 군중 (익명): 야식 추천 좀' }; }
+    if (/board of the online community/.test(sys)) { asked.push({ k: 'nick', sys }); return { content: '[글 -20] 콜백 (판사님GM): 이번 캠페인 후기\n다들 고생함\n[댓글] 주사위중독 (주사위중독): ㄱㅅㄱㅅ\n[글 -2] 룰북수집가 (룰북수집가): 새 룰북 삼' }; }
+    if (/just posted \(shown as/.test(sys)) { asked.push({ k: 'react', sys }); return { content: '[추천] 5\n[댓글] 콜백 (익명): 이거 누구냐 ㅋㅋ\n[댓글] 군중 (익명): ㅇㅈ' }; }
+    if (/The owner commented on/.test(sys)) { asked.push({ k: 'reply', sys }); return { content: '[댓글] 콜백 (판사님GM): ㅇㅇ 다음 주' }; }
     return { content: '(답 없음)' };
   };
   start(h.api);
@@ -300,7 +300,7 @@ test('커뮤니티: 게시판·익명/닉네임·반응·본편 글·주입·자
   const cbPost = s.comm.find((q) => q.title === '요즘 일이 손에 안 잡힘');
   assert.deepEqual([cbPost.from, cbPost.shown, cbPost.text, cbPost.up], ['c:cb', '익명', '누가 자꾸 생각나서', 7]);
   assert.deepEqual(cbPost.comments.map((k) => [k.from, k.shown]), [['crowd', '익명']]);
-  assert.match(asked[0].sys, /익명 게시판: 모든 표시이름은 "익명"/);
+  assert.match(asked[0].sys, /Anonymous board: every display name is "익명"/);
   // 닉네임 게시판: 사람 닉 기억, 군중 닉네임 목록
   await h.ask('commRefresh', { chatId: 'chat1', boardId: trpg.id });
   s = await wait((x) => x.comm.some((q) => q.board === trpg.id) && !x.snsBusy.length);
@@ -313,7 +313,7 @@ test('커뮤니티: 게시판·익명/닉네임·반응·본편 글·주입·자
   s = await wait((x) => x.comm.find((q) => q.id === r.postId)?.comments.length === 2);
   const mine = s.comm.find((q) => q.id === r.postId);
   assert.deepEqual([mine.shown, mine.up, mine.comments.map((k) => k.from).join()], ['익명', 5, 'c:cb,crowd']);
-  assert.match(asked.find((a) => a.k === 'react').sys, /다른 사람들은 글쓴이가 누군지 모른다/);
+  assert.match(asked.find((a) => a.k === 'react').sys, /Others don't know who wrote it/);
   // 닉네임 게시판 글에 내 댓글 → 내 닉으로, 답글
   await h.ask('commComment', { chatId: 'chat1', postId: t1.id, text: '다음 세션 언제?' });
   s = await wait((x) => x.comm.find((q) => q.id === t1.id).comments.length === 3);
@@ -326,7 +326,7 @@ test('커뮤니티: 게시판·익명/닉네임·반응·본편 글·주입·자
   // 본편 주입: 실제 작성자는 본인만 앎
   const out = await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' });
   const inj = out.at(-1).content;
-  assert.match(inj, /커뮤니티 게시판: 익명 게시판\(익명\), TRPG 게시판\(닉네임\), 성인 게시판\(익명·19\+\)/);
+  assert.match(inj, /Community boards: 익명 게시판\(익명\), TRPG 게시판\(닉네임\), 성인 게시판\(익명·19\+\)/);
   assert.match(inj, /- \[커뮤니티:익명 게시판\] 「고민 있음」 \(내 글\) 댓글 2/);
   assert.match(inj, /커뮤 게시판\/작성자\(표시이름\): 제목 \| 본문/);
   // 자동: 이야기 시간 3시간 → 가장 오래된 자동 게시판 하나
@@ -346,9 +346,9 @@ test('웹: 뉴스·검색·페이지·즐겨찾기·기록·주입·자동', asy
   h.api.generate.quiet = async (req) => {
     const sys = req.messages[0].content;
     const user = req.messages[1].content;
-    if (/뉴스 헤드라인을 채운다/.test(sys)) { asked.push({ k: 'news', sys, user }); return { content: '[뉴스 -60] 한빛일보: 폭설 예보 | 출근길 주의\n[뉴스 -10] 게임온: 인디 게임쇼 개막' }; }
-    if (/검색 엔진이다/.test(sys)) { asked.push({ k: 'search', sys, user }); return { content: '[결과] 콜백 - 인디 개발자 | indiedb.kr | 1인 개발 게임 3종\n[결과] 마감 버티는 법 | blog.kr | 커피와 함께' }; }
-    if (/웹 브라우저다/.test(sys)) { asked.push({ k: 'page', sys, user }); return { content: '[페이지] 콜백 개발자 페이지 | indiedb.kr\n## 소개\n1인 개발자.\n- 대표작: 새벽 세 시' }; }
+    if (/news headlines/.test(sys)) { asked.push({ k: 'news', sys, user }); return { content: '[뉴스 -60] 한빛일보: 폭설 예보 | 출근길 주의\n[뉴스 -10] 게임온: 인디 게임쇼 개막' }; }
+    if (/search engine/.test(sys)) { asked.push({ k: 'search', sys, user }); return { content: '[결과] 콜백 - 인디 개발자 | indiedb.kr | 1인 개발 게임 3종\n[결과] 마감 버티는 법 | blog.kr | 커피와 함께' }; }
+    if (/web browser/.test(sys)) { asked.push({ k: 'page', sys, user }); return { content: '[페이지] 콜백 개발자 페이지 | indiedb.kr\n## 소개\n1인 개발자.\n- 대표작: 새벽 세 시' }; }
     return { content: '(답 없음)' };
   };
   start(h.api);
@@ -363,8 +363,8 @@ test('웹: 뉴스·검색·페이지·즐겨찾기·기록·주입·자동', asy
   let r = await h.ask('webSearch', { chatId: 'chat1', q: '콜백 게임' });
   s = await wait((x) => x.web.searches[0]?.results.length === 2 && !x.snsBusy.length);
   assert.equal(s.web.searches[0].id, r.searchId);
-  assert.match(asked.find((a) => a.k === 'search').user, /검색어와 관련 있는 인물[^]*### 콜백/);
-  assert.match(asked.find((a) => a.k === 'search').sys, /비밀·속마음·폰 주인만 아는 일은 나오지 않는다/);
+  assert.match(asked.find((a) => a.k === 'search').user, /People related to the query[^]*### 콜백/);
+  assert.match(asked.find((a) => a.k === 'search').sys, /No card secrets, inner thoughts, or things only the owner knows/);
   // 결과 열기 → 본문, 같은 결과 다시 열면 모델을 다시 부르지 않음
   r = await h.ask('webOpen', { chatId: 'chat1', searchId: r.searchId, idx: 0 });
   s = await wait((x) => x.web.pages.find((p) => p.id === r.pageId)?.body && !x.snsBusy.length);
@@ -378,7 +378,7 @@ test('웹: 뉴스·검색·페이지·즐겨찾기·기록·주입·자동', asy
   // 뉴스 열기·주소 열기(주소면 모델이 쓴 제목으로)
   const nr = await h.ask('webOpen', { chatId: 'chat1', newsId: s.web.news[1].id });
   await wait((x) => x.web.pages.find((p) => p.id === nr.pageId)?.body);
-  assert.match(asked.at(-1).sys, /뉴스 기사 「폭설 예보」\(한빛일보\)/);
+  assert.match(asked.at(-1).sys, /the news article 「폭설 예보」 \(한빛일보\)/);
   const ar = await h.ask('webOpen', { chatId: 'chat1', addr: 'indiedb.kr/callback' });
   s = await wait((x) => x.web.pages.find((p) => p.id === ar.pageId)?.body && !x.snsBusy.length);
   assert.equal(s.web.pages.find((p) => p.id === ar.pageId).title, '콜백 개발자 페이지');
@@ -402,7 +402,7 @@ test('웹: 뉴스·검색·페이지·즐겨찾기·기록·주입·자동', asy
   await h.ask('skip', { chatId: 'chat1', minutes: 70 });
   await wait(() => asked.length === 1);
   assert.equal(asked[0].k, 'news');
-  assert.match(asked[0].user, /이미 있는 헤드라인[^]*게임사 화재/);
+  assert.match(asked[0].user, /Existing headlines[^]*게임사 화재/);
 });
 
 test('추론: 연결에 추론이 묶여 있으면 따르고(토큰 늘림), 아니면 끈다', async () => {
@@ -485,10 +485,10 @@ test('본편 기억(세계·줄거리)·폰 흐름 정리·주입·자동', asyn
   h.api.generate.quiet = async (req) => {
     const sys = req.messages[0].content;
     const user = req.messages.at(-1).content;
-    if (/긴 롤플레이 이야기를/.test(sys)) { asked.push({ k: 'story', sys, user }); return { content: '[세계]\n- 2026년 서울, 인디 게임 개발자들\n[줄거리]\n- 하루가 콜백의 TRPG 세션에 늦게 접속했다\n- 콜백이 투덜댔다' }; }
-    if (/이야기의 흐름으로 정리한다/.test(sys)) { asked.push({ k: 'flow', sys, user }); return { content: '- [웹] 하루가 "콜백 게임"을 검색했다 (나만 앎)\n- [뉴스] 폭설 예보가 떴고 사람들은 출근길을 걱정했다' }; }
-    if (/검색 엔진이다/.test(sys)) { asked.push({ k: 'search', sys, user }); return { content: '[결과] 콜백 - 인디 개발자 | indiedb.kr | 1인 개발' }; }
-    if (/뉴스 헤드라인을 채운다/.test(sys)) { asked.push({ k: 'news', sys, user }); return { content: '[뉴스 -60] 한빛일보: 폭설 예보 | 출근길 주의' }; }
+    if (/condense a long role-play/.test(sys)) { asked.push({ k: 'story', sys, user }); return { content: '[세계]\n- 2026년 서울, 인디 게임 개발자들\n[줄거리]\n- 하루가 콜백의 TRPG 세션에 늦게 접속했다\n- 콜백이 투덜댔다' }; }
+    if (/into story flow/.test(sys)) { asked.push({ k: 'flow', sys, user }); return { content: '- [웹] 하루가 "콜백 게임"을 검색했다 (나만 앎)\n- [뉴스] 폭설 예보가 떴고 사람들은 출근길을 걱정했다' }; }
+    if (/search engine/.test(sys)) { asked.push({ k: 'search', sys, user }); return { content: '[결과] 콜백 - 인디 개발자 | indiedb.kr | 1인 개발' }; }
+    if (/news headlines/.test(sys)) { asked.push({ k: 'news', sys, user }); return { content: '[뉴스 -60] 한빛일보: 폭설 예보 | 출근길 주의' }; }
     return { content: '(답 없음)' };
   };
   // 본편이 길어짐(최근 4개는 원문으로 따로 보므로 정리 대상에서 빠진다)
@@ -514,24 +514,24 @@ test('본편 기억(세계·줄거리)·폰 흐름 정리·주입·자동', asyn
   assert.equal(s.flow.pending, 2);
   // 뉴스 생성에 본편 기억이 들어감
   const news = asked.find((a) => a.k === 'news');
-  assert.match(news.user, /\(세계\)\n- 2026년 서울, 인디 게임 개발자들/);
-  assert.match(news.user, /\(지금까지 줄거리\)\n- 하루가 콜백의 TRPG 세션에 늦게 접속했다/);
+  assert.match(news.user, /\(World\)\n- 2026년 서울, 인디 게임 개발자들/);
+  assert.match(news.user, /\(Plot so far\)\n- 하루가 콜백의 TRPG 세션에 늦게 접속했다/);
   let inj = (await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' })).at(-1).content;
-  assert.match(inj, /폰 새 소식\(아직 정리 전\):\n- \[웹·나만 앎\] 검색 "콜백 게임"\n- \[뉴스\] 한빛일보: 폭설 예보/);
+  assert.match(inj, /New on the phone \(not summarized yet\):\n- \[웹·나만 앎\] 검색 "콜백 게임"\n- \[뉴스\] 한빛일보: 폭설 예보/);
   // 폰을 끌 때 = recap → 줄거리 줄로 정리, 정리 전 소식은 비움
   await h.ask('recap', { chatId: 'chat1' });
   s = await wait((x) => x.flow.lines.length && !x.snsBusy.length);
   assert.equal(s.flow.pending, 0);
   assert.deepEqual(s.flow.lines, [`${s.clock.label} · [웹] 하루가 "콜백 게임"을 검색했다 (나만 앎)`, `${s.clock.label} · [뉴스] 폭설 예보가 떴고 사람들은 출근길을 걱정했다`]);
   inj = (await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' })).at(-1).content;
-  assert.match(inj, /폰 흐름\([^\n]*\n- [^\n]*하루가 "콜백 게임"을 검색했다 \(나만 앎\)\n- [^\n]*폭설 예보가 떴고/);
+  assert.match(inj, /Phone flow \([^\n]*\n- [^\n]*하루가 "콜백 게임"을 검색했다 \(나만 앎\)\n- [^\n]*폭설 예보가 떴고/);
   assert.doesNotMatch(inj, /폰 새 소식/);
   // 다른 사람 쪽 생성에는 나만 아는 웹 흐름이 빠짐
   asked.length = 0;
   await h.ask('newsRefresh', { chatId: 'chat1' });
   await wait((x) => !x.snsBusy.length && asked.some((a) => a.k === 'news'));
   const n2 = asked.find((a) => a.k === 'news').user;
-  assert.match(n2, /\(폰 안 최근 흐름[^\n]*\n- [^\n]*폭설 예보가 떴고/);
+  assert.match(n2, /\(Recent flow on the phone[^\n]*\n- [^\n]*폭설 예보가 떴고/);
   assert.doesNotMatch(n2, /콜백 게임"을 검색/);
   // 정리 전 소식이 없으면 recap은 모델을 부르지 않음
   await wait((x) => !x.snsBusy.length);
@@ -549,4 +549,34 @@ test('본편 기억(세계·줄거리)·폰 흐름 정리·주입·자동', asyn
   s = await wait((x) => x.story.behind === 0 && !x.snsBusy.length && asked.some((a) => a.k === 'story'));
   assert.match(asked.find((a) => a.k === 'story').user, /하루가 지각했다/); // 이전 줄거리를 이어 받음
   assert.match(asked.find((a) => a.k === 'story').user, /뒷장면 1/);
+});
+
+test('지침: 불러오기·고쳐 쓰기·생성에 반영·기본값으로', async () => {
+  const h = fakeHost();
+  const asked = [];
+  h.api.generate.quiet = async (req) => { asked.push(req.messages[0].content); return { content: '[뉴스 -5] 연합: 테스트 | 요약' }; };
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  let r = await h.ask('prompts');
+  assert.ok(r.defaults.news.startsWith('You fill the news headlines'));
+  assert.equal(r.info.news.label, '뉴스 헤드라인');
+  assert.deepEqual(r.current, {});
+  r = await h.ask('savePrompt', { key: 'news', text: 'CUSTOM news for {{owner}}.\n{{world}}' });
+  assert.deepEqual(Object.keys(r.current), ['news']);
+  await assert.rejects(h.ask('savePrompt', { key: 'nope', text: 'x' }), /unknown prompt/);
+  // 다른 설정을 저장해도 지침은 남음
+  await h.ask('saveSettings', { settings: { recentLimit: 40 } });
+  assert.equal((await h.ask('prompts')).current.news, 'CUSTOM news for {{owner}}.\n{{world}}');
+  const wait = async (pred) => { for (let i = 0; i < 200; i++) { const x = await h.ask('state', { chatId: 'chat1' }); if (pred(x)) return x; await new Promise((res) => setTimeout(res, 5)); } throw new Error('시간 초과'); };
+  await h.ask('newsRefresh', { chatId: 'chat1' });
+  await wait((x) => x.web.news.length && !x.snsBusy.length);
+  assert.match(asked.at(-1), /^CUSTOM news for 하루\.\nthe same world and era/);
+  // 기본값으로
+  r = await h.ask('savePrompt', { key: 'news', text: '' });
+  assert.deepEqual(r.current, {});
+  const inj = (await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' })).at(-1).content;
+  assert.match(inj, /Rules:\n- The scene continues from the "Now" time/);
+  await h.ask('savePrompt', { key: 'inject', text: 'Rules:\n- MY RULE' });
+  const inj2 = (await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' })).at(-1).content;
+  assert.match(inj2, /Rules:\n- MY RULE\n\nRecord — append this block/);
 });

@@ -1548,7 +1548,7 @@ export function setup(ctx) {
 
   // ══════════════ 서랍 탭: 설정·폰 기억·본편에 넣는 글 ══════════════
   const tab = ctx.ui.registerDrawerTab({ id: 'connect-phone', title: '커넥트폰', shortName: '커넥트폰', description: '채팅과 연결된 폰', keywords: ['phone', 'discord', 'messenger', '폰', '메신저', '커넥트폰'], headerTitle: '커넥트폰', iconSvg: I.phone });
-  const D = { settings: null, connections: [], preview: '', memoText: null, busy: false, msg: '' };
+  const D = { settings: null, connections: [], preview: '', memoText: null, busy: false, msg: '', prompts: null, pkey: '', ptext: null };
   const drawerBox = el('div');
   tab.root.append(drawerBox);
   if (!removeStyle) tab.root.append(el('style', { text: CSS }));
@@ -1610,13 +1610,39 @@ export function setup(ctx) {
           num('organizeAt', '자동 정리 기준(정리 안 된 메시지 수)', 10, 200),
           num('sendMinutes', '내가 메시지 1통 보낼 때 흐르는 분', 0, 30),
           num('maxTokens', '답장 최대 토큰', 200, 8000),
-          el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '설정 저장', onclick: () => dact(async () => { D.settings = (await ask('saveSettings', { settings: ns })).settings; if (S.d) S.d.settings = D.settings; }) }),
+          el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '설정 저장', onclick: () => dact(async () => { const { prompts: _p, ...rest } = ns; D.settings = (await ask('saveSettings', { settings: rest })).settings; if (S.d) S.d.settings = D.settings; }) }),
         );
+      }
+      // 지침(프롬프트): 영문 기본값을 고쳐 쓰기·되돌리기
+      if (D.prompts) {
+        const P = D.prompts;
+        const keys = Object.keys(P.defaults);
+        const key = keys.includes(D.pkey) ? D.pkey : keys[0];
+        const changed = (k) => !!P.current[k];
+        const cur = P.current[key] || P.defaults[key];
+        box.append(el('h4', { text: '지침 (모든 채팅 공통) — 기본값은 영문' }));
+        const pick = el('select', { onchange: (e) => { D.pkey = e.target.value; D.ptext = null; drawer.render(); } }, keys.map((k) => el('option', { value: k, text: `${P.info[k]?.label || k}${changed(k) ? ' ✎ 고침' : ''}`, selected: k === key })));
+        const ta = el('textarea', { rows: 16, style: 'font-family:ui-monospace,monospace;font-size:11.5px', value: D.ptext ?? cur, oninput: (e) => { D.ptext = e.target.value; } });
+        const vars = Object.entries(P.info[key]?.vars || {});
+        box.append(...[
+          pick,
+          vars.length ? el('div', { style: 'opacity:.75;font-size:11.5px', text: `자리: ${vars.map(([v, d]) => `{{${v}}} ${d}`).join(' · ')}. 그 자리만 있는 줄은 값이 비면 빠져요.` }) : null,
+          ta,
+          el('div', { style: 'opacity:.75;font-size:11.5px', text: '출력 형식 표시([글 -N], [댓글], DM 이름:, [세계] 같은 것)는 확장이 그대로 읽으니 바꾸지 마세요. 본편 기록(<connect>) 형식은 여기서 바뀌지 않아요.' }),
+          el('div', { class: 'cp-row' }, [
+            el('button', { class: 'cp-dbtn', type: 'button', text: '지침 저장', disabled: D.busy, onclick: () => dact(async () => { P.current = (await ask('savePrompt', { key, text: ta.value })).current; D.ptext = null; }) }),
+            el('button', { class: 'cp-dbtn', type: 'button', text: '기본값으로', disabled: D.busy || (!changed(key) && D.ptext == null), onclick: async () => { if (await confirmBox(`「${P.info[key]?.label || key}」 지침을 기본값으로 되돌릴까요?`)) dact(async () => { P.current = (await ask('savePrompt', { key, text: '' })).current; D.ptext = null; }); } }),
+          ]),
+        ].filter(Boolean));
       }
       r.replaceChildren(box);
     },
   };
-  const loadSettings = async () => { try { const r = await ask('settings'); D.settings = r.settings; D.connections = r.connections || []; drawer.render(); } catch {} };
+  const loadSettings = async () => {
+    try { const r = await ask('settings'); D.settings = r.settings; D.connections = r.connections || []; } catch {}
+    try { D.prompts = await ask('prompts'); } catch {}
+    drawer.render();
+  };
   try { tab.onActivate?.(() => { refresh(); loadSettings(); }); } catch {}
 
   // ── 입력창 버튼 ──
