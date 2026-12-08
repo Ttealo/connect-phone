@@ -171,5 +171,25 @@ ok(/편의점 사장/.test(text()) && /조연 · 드물게/.test(text()), '사�
 click('.cp-homebar button', '홈'); await wait(20);
 click('.cp-app', '설정'); await wait(20);
 ok(/선톡/.test(text()) && /30분/.test(text()) && /지금 누가 연락할지 보기/.test(text()), '설정: 선톡 빈도·간격');
+// 커뮤니티
+replies.push('[글 -15] 군중 (익명): 새벽에 라면 먹는 사람\n손\n[추천] 3\n[댓글] 군중 (익명): 손', '[추천] 2\n[댓글] 군중 (익명): 나도 그럼');
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', '커뮤니티'); await wait(30);
+ok(/게시판이 없어요/.test(text()), '커뮤니티: 빈 목록 안내');
+click('.cp-btn', '게시판 만들기'); await wait(20);
+click('.cp-chip', '익명'); await wait(10);
+ok([...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('게시판 이름')).querySelector('input').value === '익명 게시판', '커뮤니티: 빠르게 만들기(익명)');
+click('.cp-btn', '저장'); await wait(80);
+ok(/아직 글이 없어요/.test(text()) && /익명/.test(root().querySelector('.cp-sh').textContent), '커뮤니티: 게시판 열림·익명 표시');
+click('.cp-sh button', '새 글 불러오기'); await wait(700);
+ok(/새벽에 라면 먹는 사람/.test(text()) && /\[1\]/.test(text()) && /추천 3/.test(text()), '커뮤니티: 새 글·댓글 수·추천');
+click('.cp-q'); await wait(30);
+ok(/손/.test(text()) && /추천 3/.test(root().querySelector('.cp-upbtn').textContent), '커뮤니티: 글 보기');
+click('.cp-homebar button', '뒤로'); await wait(20);
+click('.cp-fab'); await wait(20);
+const cti = root().querySelector('.cp-feed input');
+cti.value = '잠이 안 옴'; cti.dispatchEvent(new window.Event('input'));
+click('.cp-btn', '등록'); await wait(700);
+ok(/잠이 안 옴/.test(text()) && /나도 그럼/.test(text()), '커뮤니티: 내 글 등록·댓글 반응');
 teardown?.();
 console.log(`화면 점검 ${n}개 통과`);

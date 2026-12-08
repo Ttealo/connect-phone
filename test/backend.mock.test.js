@@ -268,3 +268,70 @@ test('조연·군중·선톡·자동 갱신(이야기 시간 기준)', async () 
     assert.equal(asked.length, 0);
   } finally { Math.random = rnd; }
 });
+
+test('커뮤니티: 게시판·익명/닉네임·반응·본편 글·주입·자동', async () => {
+  const h = fakeHost();
+  const asked = [];
+  h.api.generate.quiet = async (req) => {
+    const sys = req.messages[0].content;
+    if (/익명 게시판」 게시판을 채운다/.test(sys) || /「익명 게시판」 게시판/.test(sys)) { asked.push({ k: 'anon', sys }); return { content: '[글 -30] 콜백 (익명): 요즘 일이 손에 안 잡힘\n누가 자꾸 생각나서\n[추천] 7\n[댓글] 군중 (익명): 연애네\n[댓글] 하루 (익명): 나인 척\n[글 -5] 군중 (익명): 야식 추천 좀' }; }
+    if (/게시판을 채운다/.test(sys)) { asked.push({ k: 'nick', sys }); return { content: '[글 -20] 콜백 (판사님GM): 이번 캠페인 후기\n다들 고생함\n[댓글] 주사위중독 (주사위중독): ㄱㅅㄱㅅ\n[글 -2] 룰북수집가 (룰북수집가): 새 룰북 삼' }; }
+    if (/방금 글을 올렸다/.test(sys)) { asked.push({ k: 'react', sys }); return { content: '[추천] 5\n[댓글] 콜백 (익명): 이거 누구냐 ㅋㅋ\n[댓글] 군중 (익명): ㅇㅈ' }; }
+    if (/댓글을 달았다/.test(sys)) { asked.push({ k: 'reply', sys }); return { content: '[댓글] 콜백 (판사님GM): ㅇㅇ 다음 주' }; }
+    return { content: '(답 없음)' };
+  };
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  let s = await h.ask('saveBoard', { chatId: 'chat1', board: { name: '익명 게시판' }, preset: 'anon' });
+  const anon = s.boards.find((b) => b.id === s.boardId);
+  assert.deepEqual([anon.anon, anon.adult, !!anon.topic], [true, false, true]);
+  s = await h.ask('saveBoard', { chatId: 'chat1', board: { name: 'TRPG 게시판', myNick: '하루짱' }, preset: 'trpg' });
+  const trpg = s.boards.find((b) => b.id === s.boardId);
+  s = await h.ask('saveBoard', { chatId: 'chat1', board: { name: '성인 게시판' }, preset: 'adult' });
+  assert.equal(s.boards.find((b) => b.id === s.boardId).adult, true);
+  const wait = async (pred) => { for (let i = 0; i < 200; i++) { const x = await h.ask('state', { chatId: 'chat1' }); if (pred(x)) return x; await new Promise((r) => setTimeout(r, 5)); } throw new Error('시간 초과'); };
+  // 익명 게시판: 콜백 글은 "익명"으로 보이지만 실제는 c:cb, 내 이름으로 쓴 댓글은 버림
+  await h.ask('commRefresh', { chatId: 'chat1', boardId: anon.id });
+  s = await wait((x) => x.comm.length >= 2 && !x.snsBusy.length);
+  const cbPost = s.comm.find((q) => q.title === '요즘 일이 손에 안 잡힘');
+  assert.deepEqual([cbPost.from, cbPost.shown, cbPost.text, cbPost.up], ['c:cb', '익명', '누가 자꾸 생각나서', 7]);
+  assert.deepEqual(cbPost.comments.map((k) => [k.from, k.shown]), [['crowd', '익명']]);
+  assert.match(asked[0].sys, /익명 게시판: 모든 표시이름은 "익명"/);
+  // 닉네임 게시판: 사람 닉 기억, 군중 닉네임 목록
+  await h.ask('commRefresh', { chatId: 'chat1', boardId: trpg.id });
+  s = await wait((x) => x.comm.some((q) => q.board === trpg.id) && !x.snsBusy.length);
+  const t1 = s.comm.find((q) => q.title === '이번 캠페인 후기');
+  assert.deepEqual([t1.from, t1.shown], ['c:cb', '판사님GM']);
+  assert.equal(s.boards.find((b) => b.id === trpg.id).nicks['c:cb'], '판사님GM');
+  assert.deepEqual(s.boards.find((b) => b.id === trpg.id).crowd.map((k) => k.name).sort(), ['룰북수집가', '주사위중독']);
+  // 내 글(익명) → 반응, 다른 사람은 글쓴이를 모름
+  const r = await h.ask('commPost', { chatId: 'chat1', boardId: anon.id, title: '고민 있음', text: '친구가 자꾸 신경 쓰임' });
+  s = await wait((x) => x.comm.find((q) => q.id === r.postId)?.comments.length === 2);
+  const mine = s.comm.find((q) => q.id === r.postId);
+  assert.deepEqual([mine.shown, mine.up, mine.comments.map((k) => k.from).join()], ['익명', 5, 'c:cb,crowd']);
+  assert.match(asked.find((a) => a.k === 'react').sys, /다른 사람들은 글쓴이가 누군지 모른다/);
+  // 닉네임 게시판 글에 내 댓글 → 내 닉으로, 답글
+  await h.ask('commComment', { chatId: 'chat1', postId: t1.id, text: '다음 세션 언제?' });
+  s = await wait((x) => x.comm.find((q) => q.id === t1.id).comments.length === 3);
+  assert.deepEqual(s.comm.find((q) => q.id === t1.id).comments.slice(1).map((k) => [k.from, k.shown]), [['me', '하루짱'], ['c:cb', '판사님GM']]);
+  // 본편 블록의 커뮤니티 글
+  h.messages.chat1.push({ id: 'a2', role: 'assistant', content: '본문\n<connect>\n커뮤 익명 게시판/콜백(익명): 오늘 고백할까 | 아니다 하지 말자\n</connect>' });
+  s = await h.ask('state', { chatId: 'chat1' });
+  const story = s.comm.find((q) => q.src === 'story');
+  assert.deepEqual([story.board, story.from, story.shown, story.text], [anon.id, 'c:cb', '익명', '아니다 하지 말자']);
+  // 본편 주입: 실제 작성자는 본인만 앎
+  const out = await h.handlers.intercept([{ role: 'user', content: 'x' }], { chatId: 'chat1', userId: 'user1', generationType: 'normal' });
+  const inj = out.at(-1).content;
+  assert.match(inj, /커뮤니티 게시판: 익명 게시판\(익명\), TRPG 게시판\(닉네임\), 성인 게시판\(익명·19\+\)/);
+  assert.match(inj, /\[익명 게시판\] .*익명\[실제: 하루\]: 「고민 있음」/);
+  assert.match(inj, /커뮤 게시판\/작성자\(표시이름\): 제목 \| 본문/);
+  // 자동: 이야기 시간 3시간 → 가장 오래된 자동 게시판 하나
+  await h.ask('saveCfg', { chatId: 'chat1', cfg: { snsAuto: false, dm: false, commEvery: 1 } });
+  asked.length = 0;
+  h.handlers.on.GENERATION_ENDED({ chatId: 'chat1', messageId: 'a2', generationType: 'normal' }, 'user1');
+  await new Promise((r) => setTimeout(r, 40));
+  await h.ask('skip', { chatId: 'chat1', minutes: 70 });
+  await wait(() => asked.length === 1);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(asked.length, 1);
+});

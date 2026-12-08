@@ -4,6 +4,7 @@ import {
   hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle,
   cleanTheme, buildSnsView, parseFeed, parseReactions, buildFeedMessages, buildReactMessages, snsAuthor, cleanPost,
   cleanCfg, updateCrowd, buildProactiveMessages, parseBlock, isMeName, findServer, snsCast,
+  cleanBoard, cleanCPost, buildCommView, parseBoard, parseCommReactions, buildBoardMessages, buildCommReactMessages, commAuthor, commName, BOARD_PRESETS,
 } from './core.js';
 
 // 커넥트폰 백엔드. 2026-12-08 Claude.
@@ -119,7 +120,8 @@ export function start(api) {
     const view = buildView(phone, fold, personaName);
     const clock = clockNow(fold, phone);
     const sns = buildSnsView(phone, fold, view, personaName);
-    return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns };
+    const comm = buildCommView(phone, fold, view, personaName);
+    return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns, comm };
   };
 
   // 화면에 보낼 것
@@ -153,6 +155,8 @@ export function start(api) {
       crowd: c.phone.sns.crowd.filter((k) => !c.phone.people[`x:${k.name}`] && !findPerson(c.phone, k.name)).reverse(),
       sns: c.sns.slice(0, 150).map(({ id, from, text, photo, likes, liked, comments, at, src }) => ({ id, from, text, photo, likes, liked, comments: comments.slice(-60), at, src })),
       snsBusy: [...(snsBusy.get(`${user}:${c.chat.id}`) || [])],
+      boards: c.phone.comm.boards.map(({ crowd, ...b }) => ({ ...b, crowd: crowd.slice().reverse() })),
+      comm: c.comm.slice(0, 400).map(({ id, board, from, shown, title, text, up, upped, views, comments, at, src }) => ({ id, board, from, shown, title, text, up, upped, views, comments: comments.slice(-100), at, src })),
       settings,
     };
   };
@@ -266,6 +270,89 @@ export function start(api) {
       await savePhone(cc.phone, user);
     });
   });
+  // ── 커뮤니티 ──
+  const commTarget = (c, postId) => {
+    if (String(postId).startsWith('s:')) {
+      const v = c.comm.find((x) => x.id === postId);
+      if (!v) return null;
+      return (c.phone.comm.meta[postId] ||= { up: v.up, upped: v.upped, views: v.views, comments: [...v.comments] });
+    }
+    return c.phone.comm.posts.find((x) => x.id === postId) || null;
+  };
+  // 작성자 정리: 나·숨김 이름은 버림, 익명 게시판의 모르는 이름은 그냥 군중
+  const commWho = (cc, board, name) => {
+    const phone = cc.phone;
+    if (phone.cfg.hidden.includes(name)) return '';
+    let from = commAuthor(cc.view, phone, name, cc.personaName);
+    if (from === 'me' || !from) return '';
+    if (from.startsWith('x:') && !phone.people[from] && board.anon) from = 'crowd';
+    return from;
+  };
+  const boardCrowd = (board, names) => {
+    board.count += 1;
+    for (const name of names) { const hit = board.crowd.find((k) => k.name === name); if (hit) { hit.last = board.count; hit.n += 1; } else board.crowd.push({ name, last: board.count, n: 1 }); }
+    board.crowd = board.crowd.filter((k) => board.count - k.last <= 8).slice(-40);
+  };
+  const commRefresh = (chatId, user, boardId) => snsJob(chatId, user, `b:${boardId}`, async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    const board = c.phone?.comm.boards.find((b) => b.id === boardId);
+    if (!board) throw new Error('게시판을 찾지 못했습니다.');
+    const ids = Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id);
+    const cards = await cardsFor(c, ids, user);
+    const text = await callLLM(user, buildBoardMessages({ view: c.view, phone: c.phone, board, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, posts: c.comm.filter((q) => q.board === boardId) }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) });
+    const posts = parseBoard(text);
+    if (!posts.length) { log('info', `게시판 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const phone = cc.phone;
+      const b = phone.comm.boards.find((x) => x.id === boardId);
+      if (!b) return;
+      const now = cc.clock.min;
+      const pos = { after: cc.fold.ids[cc.fold.ids.length - 1] || '', afterIdx: cc.fold.ids.length - 1 };
+      const seen = [];
+      for (const q of posts.sort((a, z) => z.ago - a.ago)) {
+        const from = commWho(cc, b, q.name);
+        if (!from) continue;
+        const at = now != null ? now - q.ago : null;
+        const comments = q.comments.map((k, i) => { const f = commWho(cc, b, k.name); return f ? { from: f, shown: commName(b, cc.view, phone, f, k.shown), text: k.text, at: at != null ? Math.min(now, at + 2 * (i + 1)) : null } : null; }).filter(Boolean);
+        for (const x of [{ from }, ...comments]) if (!b.anon && x.from.startsWith('x:') && !phone.people[x.from]) seen.push(x.from.slice(2));
+        phone.seq += 1;
+        const up = q.up ?? Math.round(Math.random() * 15);
+        const post = cleanCPost({ board: b.id, from, shown: commName(b, cc.view, phone, from, q.shown), title: q.title, text: q.text, up, views: up * (8 + Math.round(Math.random() * 20)) + comments.length * 5, comments, at, ...pos, seq: phone.seq, ts: Date.now() });
+        if (post) phone.comm.posts.push(post);
+      }
+      if (!b.anon) boardCrowd(b, [...new Set(seen)]);
+      if (now != null) b.at = now;
+      await savePhone(phone, user);
+    });
+  });
+  const commReact = (chatId, user, postId, kind) => snsJob(chatId, user, postId, async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    const post = c.comm.find((x) => x.id === postId);
+    const board = post && c.phone.comm.boards.find((b) => b.id === post.board);
+    if (!post || !board) return;
+    const ids = [...new Set([post.from, ...post.comments.map((k) => k.from)].filter((x) => x && x !== 'me' && c.view.people[x] && !c.view.people[x].auto))];
+    const more = Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id);
+    const cards = await cardsFor(c, [...new Set([...ids, ...more])], user);
+    const text = await callLLM(user, buildCommReactMessages({ view: c.view, phone: c.phone, board, cards, recentStory: recentStoryText(c.msgs, c.personaName, 4), clock: c.clock, personaName: c.personaName, post, kind }), settings);
+    const r = parseCommReactions(text);
+    await serial(user, async () => {
+      const cc = await ctxOf(chatId, user);
+      const b = cc.phone.comm.boards.find((x) => x.id === board.id);
+      const t = commTarget(cc, postId);
+      if (!t || !b) return;
+      if (kind === 'post' && r.up != null) { t.up = Math.max(t.up || 0, r.up) + (t.upped ? 1 : 0); t.views = Math.max(t.views || 0, t.up * 9 + 20); }
+      for (const k of r.comments) {
+        const from = commWho(cc, b, k.name);
+        if (!from) continue;
+        t.comments.push({ id: rid('k'), from, shown: commName(b, cc.view, cc.phone, from, k.shown), text: k.text, at: cc.clock.min });
+      }
+      await savePhone(cc.phone, user);
+    });
+  });
+
   // ── 선톡: 누가 먼저 연락할지 모델에게 묻고, 연락이 오면 폰 메시지로 넣는다(시계는 그대로) ──
   const proactive = (chatId, user, since) => snsJob(chatId, user, 'dm', async () => {
     const settings = await loadSettings(user);
@@ -318,11 +405,16 @@ export function start(api) {
       // 처음이거나 시간이 되돌아갔으면(스와이프 등) 기준만 새로 잡는다
       if (auto.snsAt == null || now < auto.snsAt) { auto.snsAt = now; changed = true; }
       else if (cfg.snsAuto && now - auto.snsAt >= cfg.snsEvery * 60) { auto.snsAt = now; due.sns = true; changed = true; }
+      // 게시판: 자동 켠 것 중 가장 오래된 하나만(한 번에 모델 1회)
+      for (const b of c.phone.comm.boards) if (b.auto && (b.at == null || now < b.at)) { b.at = now; changed = true; }
+      const stale = c.phone.comm.boards.filter((b) => b.auto && b.at != null && now - b.at >= cfg.commEvery * 60).sort((a, z) => a.at - z.at)[0];
+      if (stale) { stale.at = now; due.board = stale.id; changed = true; }
       if (auto.dmAt == null || now < auto.dmAt) { auto.dmAt = now; changed = true; }
       else if (cfg.dm && now - auto.dmAt >= cfg.dmGap) { due.dm = now - auto.dmAt; auto.dmAt = now; changed = true; if (Math.random() >= DM_CHANCE[cfg.dmFreq]) due.dm = 0; }
       if (changed) await savePhone(c.phone, user);
     }); } finally { ticking.delete(k); }
     if (due.sns) snsRefresh(chatId, user);
+    if (due.board) commRefresh(chatId, user, due.board);
     if (due.dm) proactive(chatId, user, due.dm);
     return due;
   };
@@ -573,7 +665,7 @@ export function start(api) {
       const settings = await loadSettings(user);
       const c = await ctxOf(chatId, user);
       if (!c.phone) return { text: '' };
-      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns }) };
+      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm }) };
     },
     async saveTheme({ chatId, theme, asDefault }, user) {
       return serial(user, async () => {
@@ -657,6 +749,89 @@ export function start(api) {
       proactive(chatId, user, Math.max(0, c.clock.min != null && c.phone.auto.dmAt != null ? c.clock.min - c.phone.auto.dmAt : 0));
       return { started: true };
     },
+    async saveBoard({ chatId, board, preset }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        const list = c.phone.comm.boards;
+        const i = list.findIndex((b) => b.id === board?.id);
+        const base = preset && BOARD_PRESETS[preset] ? BOARD_PRESETS[preset] : {};
+        const b = cleanBoard({ ...(i >= 0 ? list[i] : { at: c.clock.min }), ...base, ...board, id: i >= 0 ? list[i].id : undefined });
+        if (!b) throw new Error('게시판 이름을 적어 주세요.');
+        if (i >= 0) list[i] = b; else { if (list.length >= 20) throw new Error('게시판은 20개까지예요.'); list.push(b); }
+        await savePhone(c.phone, user);
+        return { ...(await publicState(await ctxOf(chatId, user), user)), boardId: b.id };
+      });
+    },
+    async deleteBoard({ chatId, boardId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        c.phone.comm.boards = c.phone.comm.boards.filter((b) => b.id !== boardId);
+        c.phone.comm.posts = c.phone.comm.posts.filter((q) => q.board !== boardId);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async commRefresh({ chatId, boardId }, user) {
+      commRefresh(chatId, user, boardId);
+      return { started: true };
+    },
+    async commPost({ chatId, boardId, title, text }, user) {
+      const t = str(title, 120).trim();
+      if (!t) throw new Error('제목을 적어 주세요.');
+      const id = await serial(user, async () => {
+        const settings = await loadSettings(user);
+        const c = await ctxOf(chatId, user);
+        const b = c.phone?.comm.boards.find((x) => x.id === boardId);
+        if (!b) throw new Error('게시판을 찾지 못했습니다.');
+        if (settings.sendMinutes) logAdd(c.phone, c.fold, settings.sendMinutes, '커뮤니티');
+        c.phone.seq += 1;
+        const post = cleanCPost({ board: b.id, from: 'me', shown: commName(b, c.view, c.phone, 'me', ''), title: t, text: str(text, 6000), at: c.clock.known ? c.clock.min + settings.sendMinutes : null, after: c.fold.ids[c.fold.ids.length - 1] || '', afterIdx: c.fold.ids.length - 1, seq: c.phone.seq, ts: Date.now() });
+        c.phone.comm.posts.push(post);
+        await savePhone(c.phone, user);
+        return post.id;
+      });
+      commReact(chatId, user, id, 'post');
+      return { ...(await publicState(await ctxOf(chatId, user), user)), postId: id };
+    },
+    async commUp({ chatId, postId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const t = commTarget(c, postId);
+        if (!t) throw new Error('글을 찾지 못했습니다.');
+        t.upped = !t.upped;
+        t.up = Math.max(0, (t.up || 0) + (t.upped ? 1 : -1));
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async commComment({ chatId, postId, text }, user) {
+      const body = str(text, 1500).trim();
+      if (!body) throw new Error('댓글이 비었습니다.');
+      const r = await serial(user, async () => {
+        const settings = await loadSettings(user);
+        const c = await ctxOf(chatId, user);
+        const t = commTarget(c, postId);
+        const q = c.comm.find((x) => x.id === postId);
+        const b = q && c.phone.comm.boards.find((x) => x.id === q.board);
+        if (!t || !b) throw new Error('글을 찾지 못했습니다.');
+        if (settings.sendMinutes) logAdd(c.phone, c.fold, settings.sendMinutes, '커뮤니티 댓글');
+        t.comments.push({ id: rid('k'), from: 'me', shown: commName(b, c.view, c.phone, 'me', ''), text: body, at: c.clock.known ? c.clock.min + settings.sendMinutes : null });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+      commReact(chatId, user, postId, 'comment');
+      return r;
+    },
+    async commDelete({ chatId, postId, commentId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (commentId) { const t = commTarget(c, postId); if (t) t.comments = t.comments.filter((k) => k.id !== commentId); }
+        else c.phone.comm.posts = c.phone.comm.posts.filter((x) => x.id !== postId);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
     async snsRefresh({ chatId }, user) {
       snsRefresh(chatId, user);
       return { started: true };
@@ -708,7 +883,7 @@ export function start(api) {
       const c = await ctxOf(chatId, user, { msgs: cutToPrompt(all, messages, context.generationType) });
       if (!c.phone) return messages;
       const persona = context.personaId ? await personaOf(user, context.personaId) : null;
-      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns });
+      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit, sns: c.sns, comm: c.comm });
       return [...messages, { role: 'system', content: text }];
     } catch (e) {
       if (e?.name === 'AbortError') throw e;

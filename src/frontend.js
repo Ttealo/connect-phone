@@ -52,7 +52,7 @@ const APPS = [
   { id: 'clock', name: '시계', bg: ['#ffd36b', '#f08a1c'] },
   { id: 'people', name: '사람', bg: ['#62e6d3', '#11a597'] },
   { id: 'sns', name: 'SNS', bg: ['#ff9f7a', '#f2456b'] },
-  { id: 'board', name: '커뮤니티', bg: ['#c7a6ff', '#8b5cf6'], soon: true },
+  { id: 'board', name: '커뮤니티', bg: ['#c7a6ff', '#8b5cf6'] },
   { id: 'set', name: '설정', bg: ['#d7dbe3', '#8b93a3'] },
   { id: 'web', name: '웹', bg: ['#8cc6ff', '#2f7cf6'], soon: true },
 ];
@@ -217,6 +217,25 @@ const CSS = `
 @keyframes cp-drop{from{transform:translateY(-20px);opacity:0}to{transform:none;opacity:1}}
 .cp-tier{font-size:10px;border-radius:4px;padding:0 4px;margin-left:5px;vertical-align:1px;background:#4e5058;color:#fff}
 .cp-tier.main{background:var(--acc)}
+/* 커뮤니티 */
+.cp-root .cp-brd{display:flex;gap:10px;align-items:center;background:#fff;border-radius:14px;padding:11px 12px;text-align:left;box-shadow:0 2px 10px #1b1f3a12;position:relative}
+.cp-brd .cp-bic{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:17px;flex:0 0 auto}
+.cp-b2{display:inline-block;font-size:10px;font-weight:700;border-radius:5px;padding:1px 5px;margin-left:5px;vertical-align:1px;background:#eef0f6;color:#5b6075}
+.cp-b2.adult{background:#ffe0e6;color:#d6284d}
+.cp-b2.anon{background:#e9e4ff;color:#6a4fd8}
+.cp-qlist{display:flex;flex-direction:column;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 10px #1b1f3a12}
+.cp-root .cp-q{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-bottom:1px solid #eef0f4;text-align:left}
+.cp-q:last-child{border-bottom:0}
+.cp-q .cp-qt{font-size:14px;font-weight:600;line-height:1.35;word-break:break-word}
+.cp-q .cp-qt em{font-style:normal;color:var(--acc);font-weight:700;margin-left:4px;font-size:12px}
+.cp-qm{font-size:11px;color:#8a8fa3;display:flex;gap:7px;flex-wrap:wrap}
+.cp-real{color:#d6284d;font-size:10px;font-weight:700}
+.cp-qbody{background:#fff;border-radius:14px;padding:14px;box-shadow:0 2px 10px #1b1f3a12;display:flex;flex-direction:column;gap:10px}
+.cp-qbody h3{margin:0;font-size:17px;line-height:1.35;word-break:break-word}
+.cp-root .cp-upbtn{align-self:center;border:2px solid var(--acc)!important;color:var(--acc)!important;border-radius:20px!important;padding:6px 18px!important;font-weight:800}
+.cp-root .cp-upbtn.cp-on{background:var(--acc)!important;color:#fff!important}
+.cp-ccm{background:#fff;border-radius:12px;padding:9px 11px;font-size:13px;display:flex;flex-direction:column;gap:3px}
+.cp-ccm.mine{background:#f0f3ff}
 .cp-big{font-size:54px;font-weight:300;color:#fff;letter-spacing:-1px;line-height:1}
 .cp-date{color:#e3e5e8;font-size:14px;margin-top:6px}
 .cp-place{color:#c9cdfb;font-size:12px;margin-top:4px}
@@ -308,7 +327,7 @@ export function setup(ctx) {
   // ── 상태 ──
   const S = {
     chatId: '', d: null, error: '', loading: false,
-    screen: lsGet('screen', 'home'), server: lsGet('server', 'dm'), thread: '', members: false, sns: { view: 'feed', id: '' },
+    screen: lsGet('screen', 'home'), server: lsGet('server', 'dm'), thread: '', members: false, sns: { view: 'feed', id: '' }, cm: { view: 'list', board: '', id: '' },
     edit: null, // 편집 중인 폼 {kind:'server'|'person', ...}
     drafts: {}, seen: lsGet('seen', {}),
   };
@@ -316,7 +335,7 @@ export function setup(ctx) {
   const hist = [];
   const go = (screen, extra = {}) => {
     if (screen === 'home') hist.length = 0;
-    else if (screen !== S.screen || extra.thread !== undefined || extra.sns !== undefined) hist.push({ screen: S.screen, server: S.server, thread: S.thread, sns: S.sns });
+    else if (screen !== S.screen || extra.thread !== undefined || extra.sns !== undefined || extra.cm !== undefined) hist.push({ screen: S.screen, server: S.server, thread: S.thread, sns: S.sns, cm: S.cm });
     if (hist.length > 30) hist.shift();
     Object.assign(S, { screen, members: false, edit: null, error: '' }, extra); save(); render();
   };
@@ -324,7 +343,7 @@ export function setup(ctx) {
     if (S.edit) { S.edit = null; render(); return; }
     const h = hist.pop();
     if (!h) { go('home'); return; }
-    Object.assign(S, { screen: h.screen, server: h.server, thread: h.thread, sns: h.sns || { view: 'feed', id: '' }, members: false, edit: null, error: '' }); save(); render();
+    Object.assign(S, { screen: h.screen, server: h.server, thread: h.thread, sns: h.sns || { view: 'feed', id: '' }, cm: h.cm || { view: 'list', board: '', id: '' }, members: false, edit: null, error: '' }); save(); render();
   };
 
   const activeChatId = () => { try { return ctx.getActiveChat?.()?.chatId || ''; } catch { return ''; } };
@@ -453,7 +472,7 @@ export function setup(ctx) {
     }
     chatParts = null;
     applyTheme();
-    root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people', 'sns', 'set'].includes(S.screen));
+    root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people', 'sns', 'set', 'board'].includes(S.screen));
     root.replaceChildren(statusBar(), screenEl(), el('div', { class: 'cp-homebar' }, [
       el('button', { type: 'button', title: '메신저', 'aria-label': '메신저', html: NAV.recent, onclick: () => S.d?.connected && go('msg') }),
       el('button', { type: 'button', title: '홈', 'aria-label': '홈', html: NAV.home, onclick: () => go('home') }),
@@ -496,7 +515,7 @@ export function setup(ctx) {
       ]));
       return box;
     }
-    const f = { home, msg: messenger, chat: chatScreen, sms: smsScreen, me: meScreen, clock: clockScreen, people: peopleScreen, sns: snsScreen, set: setScreen }[S.screen] || home;
+    const f = { home, msg: messenger, chat: chatScreen, sms: smsScreen, me: meScreen, clock: clockScreen, people: peopleScreen, sns: snsScreen, set: setScreen, board: commScreen }[S.screen] || home;
     box.append(f());
     return box;
   }
@@ -506,11 +525,11 @@ export function setup(ctx) {
     const c = S.d.clock;
     const unreadMsg = unreadWhere((k) => !k.startsWith('sms:'));
     const unreadSms = unreadWhere((k) => k.startsWith('sms:'));
-    const badge = { msg: unreadMsg, sms: unreadSms, sns: snsUnread() };
+    const badge = { msg: unreadMsg, sms: unreadSms, sns: snsUnread(), board: commUnread() };
     const flat = S.d.theme?.style === 'flat';
     const phoneCount = Object.values(S.d.threads).reduce((n, t) => n + t.length, 0);
     const greet = !c.known ? '안녕하세요' : (() => { const h = Math.floor(((c.min % 1440) + 1440) % 1440 / 60); return h < 5 ? '늦은 밤이에요' : h < 11 ? '좋은 아침' : h < 17 ? '좋은 오후' : h < 21 ? '좋은 저녁' : '편안한 밤'; })();
-    const appBtn = (a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id, a.id === 'sns' ? { sns: { view: 'feed', id: '' } } : {}); } }, [
+    const appBtn = (a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id, a.id === 'sns' ? { sns: { view: 'feed', id: '' } } : a.id === 'board' ? { cm: { view: 'list', board: '', id: '' } } : {}); } }, [
       el('div', { class: 'cp-ic cp-gl', style: `background:${flat ? a.bg[1] : `linear-gradient(160deg,${a.bg[0]},${a.bg[1]})`}`, html: GLYPH[a.id] }),
       el('span', { text: a.name }),
       badge[a.id] ? el('span', { class: 'cp-badge', text: String(badge[a.id]) }) : null,
@@ -529,7 +548,7 @@ export function setup(ctx) {
           el('div', { class: 'cp-pg', text: greet }),
         ]),
         el('div', { class: 'cp-stat cp-gl' }, [
-          el('span', {}, [el('i', { style: 'background:#23c16b' }), `안 읽음 ${unreadMsg + unreadSms + badge.sns}`]),
+          el('span', {}, [el('i', { style: 'background:#23c16b' }), `안 읽음 ${unreadMsg + unreadSms + badge.sns + badge.board}`]),
           el('span', {}, [el('i', { style: 'background:#3b8cf0' }), `폰 메시지 ${phoneCount}`]),
           el('span', {}, [el('i', { style: 'background:#f2457a' }), `사람 ${Object.keys(S.d.people).length}`]),
         ]),
@@ -704,6 +723,120 @@ export function setup(ctx) {
     ]);
   }
 
+  // ── 커뮤니티 ──
+  const commOthers = (bid) => (S.d?.comm || []).filter((q) => q.from !== 'me' && (!bid || q.board === bid)).length;
+  const commNew = (bid) => Math.max(0, commOthers(bid) - (S.seen[S.chatId]?.[`b:${bid}`] || 0));
+  const commUnread = () => (S.d?.boards || []).reduce((a, b) => a + commNew(b.id), 0);
+  const commSeen = (bid) => {
+    const n = commOthers(bid);
+    if ((S.seen[S.chatId]?.[`b:${bid}`] || 0) === n) return;
+    S.seen[S.chatId] = { ...(S.seen[S.chatId] || {}), [`b:${bid}`]: n };
+    lsSet('seen', S.seen);
+  };
+  const cmGo = (view, board = S.cm?.board || '', id = '') => go('board', { cm: { view, board, id } });
+  const realName = (from) => (from === 'me' ? S.d.me.nick : from === 'crowd' ? '' : S.d.people[from]?.nick || S.d.people[from]?.name || String(from).replace(/^x:/, ''));
+  const badges = (b) => [el('span', { class: `cp-b2 ${b.anon ? 'anon' : ''}`, text: b.anon ? '익명' : '닉네임' }), b.adult ? el('span', { class: 'cp-b2 adult', text: '19+' }) : null];
+  function commScreen() {
+    const v = S.cm || { view: 'list' };
+    const boards = S.d.boards || [];
+    const b = boards.find((x) => x.id === v.board);
+    const head = (title, extra = [], back = true) => el('div', { class: 'cp-sh' }, [back ? el('button', { class: 'cp-ib', type: 'button', title: '뒤로', html: I.back, onclick: goBack }) : null, el('b', { class: 'cp-grow', text: title }), ...extra]);
+    const who = (from, shown) => [el('span', { text: shown || '?' }), b?.reveal && from !== 'crowd' && (b.anon || from === 'me') ? el('span', { class: 'cp-real', text: `(${realName(from)})` }) : null];
+    // 게시판 만들기·고치기
+    if (v.view === 'edit') {
+      const e = S.bedit ? S.bedit : (S.bedit = { kind: 'board', ...(b ? { ...b } : { name: '', anon: false, adult: false, topic: '', myNick: '', auto: true, reveal: false }) });
+      const box = el('div', { class: 'cp-feed' });
+      const draw = () => {
+        const inp = (k, ph) => el('input', { value: e[k] || '', placeholder: ph, oninput: (ev) => { e[k] = ev.target.value; } });
+        const chip = (label, on, fn) => el('button', { class: `cp-chip${on ? ' cp-on' : ''}`, type: 'button', text: label, onclick: () => { fn(); draw(); } });
+        box.replaceChildren(
+          e.id ? '' : el('b', { text: '빠르게 만들기' }),
+          e.id ? '' : el('div', { class: 'cp-chips' }, [['game', '🎮 게임'], ['trpg', '🎲 TRPG'], ['anon', '🕶 익명'], ['adult', '🔞 성인']].map(([k, label]) => chip(label, e.preset === k, () => { Object.assign(e, { preset: k, name: { game: '게임 게시판', trpg: 'TRPG 게시판', anon: '익명 게시판', adult: '성인 게시판' }[k], anon: k === 'anon' || k === 'adult', adult: k === 'adult', topic: '' }); }))),
+          el('label', { class: 'cp-f' }, ['게시판 이름', inp('name', '예: 새벽 세 시 길드 갤러리')]),
+          el('div', { class: 'cp-chips' }, [chip('닉네임', !e.anon, () => { e.anon = false; }), chip('익명', !!e.anon, () => { e.anon = true; }), chip('19+ 성인', !!e.adult, () => { e.adult = !e.adult; })]),
+          el('label', { class: 'cp-f' }, ['주제·분위기', el('textarea', { rows: 3, value: e.topic || '', placeholder: e.preset ? '비우면 기본 설명을 써요' : '예: 인디 게임 개발자들, 마감 얘기·밈 많음', oninput: (ev) => { e.topic = ev.target.value; } })]),
+          e.anon ? '' : el('label', { class: 'cp-f' }, ['내 닉네임(이 게시판)', inp('myNick', S.d.me.nick)]),
+          el('div', { class: 'cp-chips' }, [chip('자동 갱신', e.auto !== false, () => { e.auto = e.auto === false; }), chip('익명 뒤 실제 작성자 보기', !!e.reveal, () => { e.reveal = !e.reveal; })]),
+          el('div', { class: 'cp-mut', text: '자동 갱신: 이야기 시간이 흐르면(설정의 주기) 새 글이 올라와요. 실제 작성자 보기: 메타 정보예요 — 폰 주인은 원래 모르는 것.' }),
+          el('div', { class: 'cp-row' }, [
+            el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const { kind, preset, ...board } = e; if (preset && !board.topic) delete board.topic; const r = await ask('saveBoard', { chatId: S.chatId, board, preset }); S.bedit = null; S.cm = { view: 'board', board: r.boardId, id: '' }; return r; }) }),
+            e.id ? el('button', { class: 'cp-btn cp-danger', type: 'button', text: '삭제', onclick: async () => { if (await confirmBox(`「${e.name}」 게시판과 글을 지울까요?`)) act(async () => { const r = await ask('deleteBoard', { chatId: S.chatId, boardId: e.id }); S.bedit = null; S.cm = { view: 'list', board: '', id: '' }; return r; }); } }) : null,
+          ]),
+        );
+      };
+      draw();
+      return el('div', { class: 'cp-sns' }, [head(e.id ? '게시판 고치기' : '게시판 만들기'), box]);
+    }
+    if (v.view === 'write' && b) {
+      const ti = el('input', { placeholder: '제목', value: S.drafts[`t:${b.id}`] || '', oninput: () => { S.drafts[`t:${b.id}`] = ti.value; } });
+      const ta = el('textarea', { rows: 8, placeholder: '내용', value: S.drafts[`q:${b.id}`] || '', oninput: () => { S.drafts[`q:${b.id}`] = ta.value; } });
+      const post = () => act(async () => { const r = await ask('commPost', { chatId: S.chatId, boardId: b.id, title: ti.value, text: ta.value }); S.drafts[`t:${b.id}`] = ''; S.drafts[`q:${b.id}`] = ''; S.cm = { view: 'post', board: b.id, id: r.postId }; return r; });
+      return el('div', { class: 'cp-sns' }, [
+        head(`글쓰기 · ${b.name}`, [el('button', { class: 'cp-btn', type: 'button', text: '등록', onclick: post })]),
+        el('div', { class: 'cp-feed' }, [ti, ta, el('div', { class: 'cp-mut', text: `표시: ${b.anon ? '익명' : b.myNick || S.d.me.nick} — 올리면 사람들이 추천·댓글을 달아요(모델 1회).${b.anon ? ' 다른 사람들은 글쓴이가 누군지 몰라요.' : ''}` })]),
+      ]);
+    }
+    if (v.view === 'post' && b) {
+      const q = (S.d.comm || []).find((x) => x.id === v.id);
+      if (!q) return el('div', { class: 'cp-sns' }, [head(b.name), el('div', { class: 'cp-center cp-mut', text: '글이 없어요(지워졌거나 본편이 바뀜).' })]);
+      const ci = el('input', { placeholder: `댓글 (${b.anon ? '익명' : b.myNick || S.d.me.nick})` });
+      const send = () => { if (!ci.value.trim()) return; const text = ci.value; act(() => ask('commComment', { chatId: S.chatId, postId: q.id, text })); };
+      ci.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); } });
+      return el('div', { class: 'cp-sns' }, [
+        head(b.name, q.src === 'phone' && q.from === 'me' ? [el('button', { class: 'cp-ib', type: 'button', title: '글 지우기', text: '🗑', onclick: async () => { if (await confirmBox('이 글을 지울까요?')) { await act(() => ask('commDelete', { chatId: S.chatId, postId: q.id })); goBack(); } } })] : []),
+        el('div', { class: 'cp-feed' }, [
+          el('div', { class: 'cp-qbody' }, [
+            el('h3', { text: q.title }),
+            el('div', { class: 'cp-qm' }, [...who(q.from, q.shown), el('span', { text: ago(q.at) }), el('span', { text: `조회 ${q.views || 0}` }), q.src === 'story' ? el('span', { class: 'cp-tag', text: '본편' }) : null]),
+            q.text ? el('div', { class: 'cp-ptext', text: q.text }) : null,
+            el('button', { class: `cp-upbtn${q.upped ? ' cp-on' : ''}`, type: 'button', text: `추천 ${q.up || 0}`, onclick: () => act(() => ask('commUp', { chatId: S.chatId, postId: q.id })) }),
+          ]),
+          el('div', { class: 'cp-mut', text: `댓글 ${q.comments.length}` }),
+          ...q.comments.map((k) => el('div', { class: `cp-ccm${k.from === 'me' ? ' mine' : ''}` }, [
+            el('div', { class: 'cp-qm' }, [el('b', { style: 'color:#1d2140' }, who(k.from, k.shown)), el('span', { text: ago(k.at) }), k.from === 'me' ? el('button', { class: 'cp-link', type: 'button', text: '삭제', onclick: () => act(() => ask('commDelete', { chatId: S.chatId, postId: q.id, commentId: k.id })) }) : null]),
+            el('div', { class: 'cp-ln', text: k.text }),
+          ])),
+          snsBusy(q.id) ? el('div', { class: 'cp-sbusy', text: '댓글이 달리는 중…' }) : null,
+        ]),
+        el('div', { class: 'cp-comp', style: 'background:#fff;border-top:1px solid #e7e9f0' }, [ci, el('button', { class: 'cp-send', type: 'button', title: '댓글', html: I.send, onclick: send })]),
+      ]);
+    }
+    if (v.view === 'board' && b) {
+      commSeen(b.id);
+      const posts = (S.d.comm || []).filter((q) => q.board === b.id);
+      const refresh = () => ask('commRefresh', { chatId: S.chatId, boardId: b.id }).then(refreshSoon, (e) => { S.error = e.message; render(); });
+      return el('div', { class: 'cp-sns', style: 'position:relative' }, [
+        head(b.name, [...badges(b), el('button', { class: 'cp-ib', type: 'button', title: '새 글 불러오기', html: I.redo, disabled: snsBusy(`b:${b.id}`), onclick: refresh }), el('button', { class: 'cp-ib', type: 'button', title: '게시판 설정', text: '⚙', onclick: () => { S.bedit = null; cmGo('edit', b.id); } })]),
+        el('div', { class: 'cp-feed' }, [
+          b.topic ? el('div', { class: 'cp-mut', text: b.topic }) : null,
+          snsBusy(`b:${b.id}`) ? el('div', { class: 'cp-sbusy', text: '새 글 불러오는 중…' }) : null,
+          posts.length ? el('div', { class: 'cp-qlist' }, posts.map((q) => el('button', { class: 'cp-q', type: 'button', onclick: () => cmGo('post', b.id, q.id) }, [
+            el('div', { class: 'cp-qt' }, [q.title, q.comments.length ? el('em', { text: `[${q.comments.length}]` }) : null]),
+            el('div', { class: 'cp-qm' }, [...who(q.from, q.shown), el('span', { text: ago(q.at) }), el('span', { text: `추천 ${q.up || 0}` }), el('span', { text: `조회 ${q.views || 0}` }), q.src === 'story' ? el('span', { class: 'cp-tag', text: '본편' }) : null]),
+          ]))) : el('div', { class: 'cp-center cp-mut' }, [el('div', { text: '아직 글이 없어요.' }), el('div', { text: '↻를 누르면 새 글이 올라와요(모델 1회).' })]),
+        ]),
+        el('button', { class: 'cp-fab', type: 'button', title: '글쓰기', html: snsIcon.pen, onclick: () => cmGo('write', b.id) }),
+      ]);
+    }
+    // 게시판 목록
+    return el('div', { class: 'cp-sns' }, [
+      head('커뮤니티', [], false),
+      el('div', { class: 'cp-feed' }, [
+        ...boards.map((x) => {
+          const n = commNew(x.id);
+          const last = (S.d.comm || []).find((q) => q.board === x.id);
+          return el('button', { class: 'cp-brd', type: 'button', onclick: () => cmGo('board', x.id) }, [
+            el('div', { class: 'cp-bic', style: `background:${x.color}`, text: x.name.slice(0, 1) }),
+            el('div', { class: 'cp-grow' }, [el('div', {}, [el('b', { text: x.name }), ...badges(x)]), el('div', { class: 'cp-mut', text: last ? last.title : x.topic || '아직 글 없음', style: 'overflow:hidden;white-space:nowrap;text-overflow:ellipsis' })]),
+            n ? el('span', { class: 'cp-badge', style: 'position:static', text: String(n) }) : null,
+          ]);
+        }),
+        boards.length ? null : el('div', { class: 'cp-mut', text: '게시판이 없어요. 게임·TRPG·익명·성인 게시판을 만들어 보세요. 주연·조연·군중이 글을 쓰고 댓글을 달아요.' }),
+        el('button', { class: 'cp-btn', type: 'button', text: '＋ 게시판 만들기', onclick: () => { S.bedit = null; cmGo('edit', ''); } }),
+      ]),
+    ]);
+  }
+
   // ── 설정(테마) ──
   function setScreen() {
     const t = S.d.theme;
@@ -727,6 +860,9 @@ export function setup(ctx) {
       el('b', { text: '테두리' }),
       chips(FRAME_NAMES, t.frame, 'frame'),
       el('button', { class: 'cp-btn cp-sec', type: 'button', text: '새 채팅 폰의 기본으로 쓰기', onclick: () => put({}, true) }),
+      el('b', { text: '커뮤니티 자동 갱신 주기', style: 'margin-top:10px' }),
+      cfgChips([[1, '1시간'], [3, '3시간'], [6, '6시간'], [12, '12시간']], S.d.cfg.commEvery, 'commEvery'),
+      el('div', { class: 'cp-mut', text: '자동 갱신을 켠 게시판 중 가장 오래된 하나만 한 번에 갱신해요(모델 1회).' }),
       el('b', { text: '선톡 (먼저 연락)', style: 'margin-top:10px' }),
       cfgChips([[false, '끄기'], [true, '켜기']], S.d.cfg.dm, 'dm'),
       S.d.cfg.dm ? el('div', { class: 'cp-col' }, [
@@ -1070,7 +1206,7 @@ export function setup(ctx) {
   const drawer = {
     render() {
       const r = drawerBox;
-      try { const n = S.d?.connected ? unreadWhere(() => true) + snsUnread() : 0; tab.setBadge?.(n ? String(n) : null); } catch {}
+      try { const n = S.d?.connected ? unreadWhere(() => true) + snsUnread() + commUnread() : 0; tab.setBadge?.(n ? String(n) : null); } catch {}
       const d = S.d;
       const s = D.settings || d?.settings;
       const dact = async (fn) => { D.busy = true; drawer.render(); try { await fn(); D.msg = ''; } catch (e) { D.msg = e.message; } D.busy = false; drawer.render(); };
