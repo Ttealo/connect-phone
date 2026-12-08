@@ -1,0 +1,186 @@
+// 커넥트폰 핵심 로직 단위 시험. 실행: node --test test/core.test.js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseStoryTime, parseStoryTimeEx, parseSgBlock, fmtFull, fmtLabel, mkMin, parseBlock, foldChat, stripBlocks, cleanPhone, clockNow, logAdd, logSet,
+  buildView, threadKey, parseReply, buildInjection, organizeTargets, parseNotes, blockSummary, cleanServer,
+} from '../src/core.js';
+
+test('이야기 시각 읽기', () => {
+  const t = parseStoryTime('2026-03-14 23:40');
+  assert.equal(fmtFull(t), '2026-03-14 23:40');
+  assert.equal(fmtLabel(t), '3월 14일 (토) 23:40');
+  assert.equal(fmtFull(parseStoryTime('2026년 3월 14일 오후 11시 40분')), '2026-03-14 23:40');
+  assert.equal(fmtFull(parseStoryTime('3/15 새벽 1:05', t)), '2026-03-15 01:05');
+  // 시각만: 앞보다 이르면 다음 날
+  assert.equal(fmtFull(parseStoryTime('00:20', t)), '2026-03-15 00:20');
+  assert.equal(fmtFull(parseStoryTime('23:55 (통화 중)', t)), '2026-03-14 23:55');
+  assert.equal(parseStoryTime('23:55'), null); // 기준 없음
+  assert.equal(parseStoryTime('대충 밤'), null);
+  // 이야기 속 먼 연도
+  assert.equal(fmtFull(parseStoryTime('1024-02-03 08:00')), '1024-02-03 08:00');
+});
+
+test('블록 읽기: 시간·장소·DM·채널·상태·보이스', () => {
+  const c = parseBlock(`시간: 2026-03-14 23:40
+장소: 내 방
+DM 콜백: 야 자냐
+DM 나→콜백: 아직
+문자 엄마: 밥은
+채널 새벽 세 시 길드/#잡담 망고: ㅋㅋㅋ
+상태 콜백: 방해금지 마감 중
+보이스 새벽 세 시 길드/#세션방: 콜백, 망고`);
+  assert.deepEqual(c.map((x) => x.k), ['time', 'place', 'msg', 'msg', 'msg', 'msg', 'status', 'voice']);
+  assert.equal(c[3].from, '나'); assert.equal(c[3].to, '콜백');
+  assert.equal(c[4].kind, 'sms');
+  assert.equal(c[5].server, '새벽 세 시 길드'); assert.equal(c[5].channel, '잡담'); assert.equal(c[5].from, '망고');
+  assert.equal(c[6].status, '방해금지'); assert.equal(c[6].msg, '마감 중');
+  assert.deepEqual(c[7].names, ['콜백', '망고']);
+});
+
+const chat = () => [
+  { id: 'u1', role: 'user', content: '접속' },
+  { id: 'a1', role: 'assistant', content: '본문\n<connect>\n시간: 2026-03-14 23:40\n장소: 내 방\nDM 콜백: 왔냐\n</connect>' },
+  { id: 'u2', role: 'user', content: '응' },
+  { id: 'a2', role: 'assistant', content: '본문2\n<connect>\n시간: 23:50\n</connect>' },
+];
+
+test('채팅 접기: 마지막 시각이 기준점, 블록은 화면에서 지움', () => {
+  const f = foldChat(chat());
+  assert.equal(fmtFull(f.clockMin), '2026-03-14 23:50');
+  assert.equal(f.anchorIdx, 3);
+  assert.equal(f.place, '내 방');
+  assert.equal(f.story.length, 1);
+  assert.equal(fmtFull(f.story[0].at), '2026-03-14 23:40');
+  assert.equal(stripBlocks(chat()[1].content), '본문');
+  // 스와이프로 마지막 응답이 바뀌면 그 블록은 사라짐
+  const c2 = chat(); c2[3] = { id: 'a2', role: 'assistant', content: '블록 없는 응답' };
+  assert.equal(fmtFull(foldChat(c2).clockMin), '2026-03-14 23:40');
+});
+
+test('지금 시각 = 기준점 + 폰에서 흐른 시간, 새 응답이 오면 새 기준점', () => {
+  const msgs = chat();
+  let f = foldChat(msgs);
+  const phone = cleanPhone({});
+  logAdd(phone, f, 1, '보냄'); logAdd(phone, f, 1, '보냄'); logAdd(phone, f, 30, '굴리기');
+  assert.equal(phone.clockLog.length, 2); // 같은 이유 연속은 합침
+  let c = clockNow(f, phone);
+  assert.equal(fmtFull(c.min), '2026-03-15 00:22');
+  assert.equal(c.since, 32);
+  logSet(phone, f, { place: '편의점' });
+  assert.equal(clockNow(f, phone).place, '편의점');
+  // 다음 본편 응답이 새 시각을 적음 → 폰 흐름은 그 안에 반영된 것으로 봄
+  msgs.push({ id: 'u3', role: 'user', content: '나감' }, { id: 'a3', role: 'assistant', content: 'x<connect>시간: 00:40\n장소: 편의점 앞</connect>' });
+  f = foldChat(msgs);
+  c = clockNow(f, phone);
+  assert.equal(fmtFull(c.min), '2026-03-15 00:40');
+  assert.equal(c.since, 0);
+  assert.equal(c.place, '편의점 앞');
+});
+
+test('시각이 아직 없으면 보정으로 시작', () => {
+  const f = foldChat([{ id: 'u1', role: 'user', content: 'hi' }]);
+  const phone = cleanPhone({});
+  assert.equal(clockNow(f, phone).known, false);
+  logSet(phone, f, { min: mkMin(2026, 5, 1, 9, 0) });
+  logAdd(phone, f, 5, '보냄');
+  assert.equal(fmtFull(clockNow(f, phone).min), '2026-05-01 09:05');
+});
+
+const basePhone = () => cleanPhone({
+  me: { name: '하루', nick: '하루' },
+  people: { 'c:cb': { id: 'c:cb', name: '콜백', characterId: 'cb' }, 'n:mg': { id: 'n:mg', name: '망고' } },
+  servers: [{ id: 's1', name: '새벽 세 시 길드', channels: [{ id: 'g', name: '잡담' }, { id: 'v', name: '세션방', kind: 'voice' }], members: ['c:cb', 'n:mg'] }],
+  msgs: [{ id: 'm1', thread: 'dm:c:cb', from: 'me', text: '나 왔어', after: 'a1', afterIdx: 1, seq: 1, at: mkMin(2026, 3, 14, 23, 45) }],
+  seq: 1,
+});
+
+test('보기: 본편 메시지와 폰 메시지를 채팅 순서대로 합침, 처음 보는 사람은 임시', () => {
+  const msgs = chat();
+  msgs[3].content = 'y<connect>시간: 23:50\n채널 새벽 세 시 길드/#잡담 망고: ㅋㅋ\nDM 이상한사람: 누구?\n보이스 새벽 세 시 길드/#세션방: 콜백\n상태 콜백: 자리비움</connect>';
+  const phone = basePhone();
+  const v = buildView(phone, foldChat(msgs), '하루');
+  const dm = v.threads[threadKey.dm('c:cb')];
+  assert.deepEqual(dm.map((m) => m.text), ['왔냐', '나 왔어']);
+  assert.equal(v.threads[threadKey.ch('s1', 'g')][0].from, 'n:mg');
+  assert.ok(v.people['x:이상한사람']?.auto);
+  assert.deepEqual(v.voice['s1:v'], ['c:cb']);
+  assert.equal(v.statuses['c:cb'].status, '자리비움');
+});
+
+test('답장 줄 읽기: 참가자만, 분, 이어진 줄', () => {
+  const phone = basePhone();
+  const v = buildView(phone, foldChat(chat()), '하루');
+  const r = parseReply('[+2] 콜백: 늦었네\n그래도 왔으니 됐다\n[+0] 망고: 나도 있음\n아무개: 끼어듦\n(답 없음)', v, ['c:cb', 'n:mg']);
+  assert.deepEqual(r.map((x) => [x.from, x.text, x.add]), [['c:cb', '늦었네', 2], ['c:cb', '그래도 왔으니 됐다', 0], ['n:mg', '나도 있음', 0]]);
+  assert.deepEqual(parseReply('(답 없음)', v, ['c:cb']), []);
+});
+
+test('본편에 넣는 글: 지금 시각·아는 사람·기록 방법', () => {
+  const phone = basePhone();
+  const f = foldChat(chat());
+  const v = buildView(phone, f, '하루');
+  const text = buildInjection({ view: v, phone, fold: f, clock: clockNow(f, phone), personaName: '하루' });
+  assert.match(text, /지금: 2026-03-14 23:50/);
+  assert.match(text, /\[DM 콜백 — 아는 사람: 나, 콜백\]/);
+  assert.match(text, /23:45 하루: 나 왔어/);
+  assert.match(text, /<connect>\n시간: YYYY-MM-DD HH:MM/);
+});
+
+test('기억 정리 대상과 줄 읽기', () => {
+  const phone = basePhone();
+  for (let i = 2; i <= 12; i++) phone.msgs.push({ id: `m${i}`, thread: 'dm:c:cb', from: 'me', text: `t${i}`, seq: i, after: 'a1', afterIdx: 1, at: null });
+  assert.equal(organizeTargets(phone, 8).length, 4);
+  assert.deepEqual(parseNotes('- [3/14 · DM 콜백] 토요일 세션 약속\n2) 망고는 고양이를 키움\n\n설명'), ['[3/14 · DM 콜백] 토요일 세션 약속', '망고는 고양이를 키움']);
+});
+
+test('블록 요약 줄과 서버 정리', () => {
+  assert.equal(blockSummary('x<connect>시간: 2026-03-14 23:40\nDM 콜백: 야</connect>'), '📱 23:40 · 폰 메시지 1통 (콜백)');
+  assert.equal(blockSummary('x<connect>시간: 23:40</connect>'), '');
+  const s = cleanServer({ name: '길드', channels: [{ name: '#세션 방', kind: 'voice' }] });
+  assert.equal(s.channels[0].name, '일반');
+  assert.equal(s.channels[1].name, '세션-방');
+});
+
+test('스토리그룹 상태 블록: 시간·장소를 같은 시계로', () => {
+  assert.deepEqual(parseSgBlock('시간: 2026년 11월 15일(일) 23:10\n장소: 편의점 앞\n관계: 서먹함'), { time: '2026년 11월 15일(일) 23:10', place: '편의점 앞' });
+  // 대략 시각
+  const base = mkMin(2026, 11, 15, 12, 0);
+  assert.deepEqual(parseStoryTimeEx('2026년 11월 15일(일) 저녁 무렵', null), { min: mkMin(2026, 11, 15, 19, 0), approx: true });
+  assert.deepEqual(parseStoryTimeEx('늦은 밤', base), { min: mkMin(2026, 11, 15, 23, 0), approx: true });
+  assert.deepEqual(parseStoryTimeEx('새벽', mkMin(2026, 11, 15, 23, 0)), { min: mkMin(2026, 11, 16, 4, 0), approx: true });
+  assert.equal(parseStoryTimeEx('저녁', null), null);
+  assert.equal(parseStoryTimeEx('2026-11-15 19:30', null).approx, false);
+  const msgs = [
+    { id: 'a1', role: 'assistant', content: '본문\n<state_update>\n시간: 2026년 11월 15일(일) 저녁 무렵\n장소: 편의점 앞\n</state_update>' },
+    { id: 'u1', role: 'user', content: '응' },
+    { id: 'a2', role: 'assistant', content: '본문2\n<state_update>\n시간: 2026년 11월 15일(일) 21:05\n장소: 내 방\n' }, // 닫는 태그 없음
+  ];
+  let f = foldChat(msgs.slice(0, 1));
+  assert.equal(f.storyGroup, true);
+  assert.equal(f.clockSrc, 'story_group');
+  assert.equal(f.approx, true);
+  assert.equal(fmtFull(f.clockMin), '2026-11-15 19:00');
+  f = foldChat(msgs);
+  assert.equal(fmtFull(f.clockMin), '2026-11-15 21:05');
+  assert.equal(f.approx, false);
+  assert.equal(f.place, '내 방');
+  assert.equal(f.anchorIdx, 2);
+  // 같은 응답에 둘 다 있으면 커넥트폰 블록이 먼저
+  f = foldChat([{ id: 'a1', role: 'assistant', content: 'x\n<state_update>\n시간: 2026-11-15 10:00\n</state_update>\n<connect>\n시간: 2026-11-15 10:30\nDM 콜백: 야\n</connect>' }]);
+  assert.equal(fmtFull(f.clockMin), '2026-11-15 10:30');
+  assert.equal(f.story[0].text, '야');
+  // 폰에서 흐른 시간은 스토리그룹 기준점 뒤에 더해짐, 주입은 스토리그룹 안내로
+  const phone = cleanPhone({ chatId: 'c', me: { nick: '하루' } });
+  f = foldChat(msgs);
+  logAdd(phone, f, 30, '시간 굴리기');
+  const clock = clockNow(f, phone);
+  assert.equal(fmtFull(clock.min), '2026-11-15 21:35');
+  const view = buildView(phone, f, '하루');
+  const text = buildInjection({ view, phone, fold: f, clock, personaName: '하루', recentLimit: 30 });
+  assert.match(text, /지금: 2026-11-15 21:35/);
+  assert.match(text, /스토리그룹 상태 블록/);
+  assert.doesNotMatch(text, /시간: YYYY-MM-DD HH:MM/);
+  // 답장 생성에 넘기는 본편 글에서는 상태 블록을 뺀다
+  assert.equal(stripBlocks('본문\n<state_update>\n시간: x\n</state_update>'), '본문');
+});

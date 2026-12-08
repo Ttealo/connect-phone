@@ -1,0 +1,136 @@
+// 빌드된 dist/frontend.js를 가짜 DOM(linkedom)에 띄우고, 실제 백엔드(src/backend.js)를 가짜 호스트로 이어서 눌러 본다.
+// 실행: node test/dist-frontend.check.mjs  (scripts/build.js 먼저)
+import { parseHTML } from '../../charge_P/node_modules/linkedom/esm/index.js';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+const { window, document } = parseHTML('<html><body></body></html>');
+const store = new Map();
+Object.assign(globalThis, { window, document, confirm: () => true, localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) } });
+window.innerWidth = 1280; window.innerHeight = 900;
+
+// ── 가짜 호스트 + 실제 백엔드 ──
+const files = new Map();
+const chats = { chat1: { id: 'chat1', character_id: 'cb', name: '콜백과의 밤', metadata: {} } };
+const messages = { chat1: [{ id: 'u1', role: 'user', content: '접속' }, { id: 'a1', role: 'assistant', content: '어, 왔네.\n<connect>\n시간: 2026-03-14 23:40\n장소: 내 방\nDM 콜백: 늦었다\n상태 콜백: 방해금지 마감 중\n</connect>' }] };
+let toFront = null;
+let backMsg = null;
+const replies = ['[+1] 콜백: 늦었네\n[+0] 콜백: 판 다 식었다', '[+0] 콜백: 어서 와 망고'];
+const api = {
+  log: { info() {}, warn() {}, error() {} },
+  userStorage: {
+    exists: async (p, u) => files.has(`${u}|${p}`),
+    getJson: async (p, o) => structuredClone(files.get(`${o.userId}|${p}`) ?? o.fallback),
+    setJson: async (p, v, o) => { files.set(`${o.userId}|${p}`, structuredClone(v)); },
+    delete: async (p, u) => { files.delete(`${u}|${p}`); },
+    list: async () => [],
+  },
+  chats: { get: async (id) => chats[id] || null, getActive: async () => chats.chat1 },
+  chat: { getMessages: async (id) => structuredClone(messages[id] || []) },
+  characters: { get: async (id) => ({ cb: { id: 'cb', name: '콜백', description: 'GM' } })[id] || null },
+  personas: { get: async () => ({ id: 'p1', name: '하루' }), getActive: async () => ({ id: 'p1', name: '하루' }) },
+  connections: { list: async () => [{ id: 'k1', name: '보조', model: 'flash' }] },
+  generate: { quiet: async () => ({ content: replies.shift() ?? '(답 없음)' }), raw: async () => ({ content: '(답 없음)' }) },
+  registerInterceptor: () => () => {},
+  registerMessageContentProcessor: () => {},
+  onFrontendMessage: (h) => { backMsg = h; return () => {}; },
+  sendToFrontend: (m) => setTimeout(() => toFront?.(m), 0),
+  on: () => () => {},
+};
+const { start } = await import(pathToFileURL(resolve('src/backend.js')).href);
+start(api);
+
+// ── 가짜 프런트 ctx ──
+let floatRoot = null;
+let actionClick = null;
+const tabRoot = document.createElement('div');
+document.body.append(tabRoot);
+const ctx = {
+  onBackendMessage: (h) => { toFront = h; return () => {}; },
+  sendToBackend: (p) => backMsg(p, 'user1', 'fs1'),
+  getActiveChat: () => ({ chatId: 'chat1', characterId: 'cb' }),
+  events: { on: () => () => {} },
+  ui: {
+    createFloatWidget: () => { floatRoot = document.createElement('div'); document.body.append(floatRoot); let v = false; return { root: floatRoot, setVisible: (x) => { v = x; }, isVisible: () => v, destroy() {} }; },
+    registerDrawerTab: () => ({ root: tabRoot, setBadge() {}, onActivate: () => () => {}, destroy() {} }),
+    registerInputBarAction: () => ({ onClick: (h) => { actionClick = h; return () => {}; }, destroy() {} }),
+    showConfirm: async () => ({ confirmed: true }),
+  },
+};
+const { setup } = await import(pathToFileURL(resolve('dist/frontend.js')).href);
+const teardown = setup(ctx);
+const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const root = () => floatRoot.querySelector('.cp-root');
+const text = () => root().textContent;
+const click = (sel, label) => {
+  const list = [...root().querySelectorAll(sel)].filter((b) => (label ? (b.textContent || '').includes(label) || b.getAttribute('title') === label : true));
+  assert.ok(list.length, `없음: ${sel} ${label || ''}`);
+  list[0].dispatchEvent(new window.Event('click', { bubbles: true }));
+};
+let n = 0;
+const ok = (cond, msg) => { assert.ok(cond, msg); n++; console.log(`✔ ${msg}`); };
+
+actionClick();
+await wait(60);
+ok(/이 채팅에 폰을 연결할까요/.test(text()), '연결 전 안내');
+click('button', '연결하기');
+await wait(80);
+ok(/23:40/.test(text()) && /메신저/.test(text()) && /내 방/.test(text()), '홈: 이야기 시각·장소·앱');
+ok(root().querySelector('.cp-badge')?.textContent === '1', '홈: 본편에서 온 DM 1통 안 읽음 표시');
+click('.cp-app', '메신저');
+await wait(30);
+ok(/다이렉트 메시지/.test(text()) && /콜백/.test(text()) && /늦었다/.test(text()), '메신저: DM 목록에 콜백·마지막 메시지');
+click('.cp-item', '콜백');
+await wait(40);
+ok(/늦었다/.test(text()) && /본편/.test(text()) && /방해금지|마감 중/.test(text()), '대화: 본편 메시지·태그·상대 상태');
+const ta = root().querySelector('.cp-comp textarea');
+ta.value = '미안 밥 먹느라';
+ta.dispatchEvent(new window.Event('input'));
+click('.cp-send');
+await wait(60);
+ok(/미안 밥 먹느라/.test(text()), '보내기: 내 메시지 표시');
+ok(root().querySelector('.cp-comp textarea') === ta, '보낸 뒤에도 입력칸이 그대로(다시 그리지 않음)');
+ok(/입력 중/.test(text()), '답장 기다리는 동안 입력 중 표시');
+await wait(2800); // 답장 예약 2.5초
+await wait(150);
+ok(/판 다 식었다/.test(text()), '답장 도착');
+ok(/23:42/.test(root().querySelector('.cp-bar').textContent), '상태 줄 시각: 23:40 +1(보냄) +1(답장)');
+// 시계
+click('.cp-homebar button');
+await wait(20);
+click('.cp-app', '시계');
+await wait(20);
+ok(/폰에서 2분 흘렀어요/.test(text()), '시계: 마지막 장면 뒤 흐른 시간');
+click('.cp-chip', '+1시간');
+await wait(60);
+ok(/00:42/.test(text()), '시간 굴리기 +1시간 → 다음 날 00:42');
+// 나
+click('.cp-homebar button'); await wait(20);
+click('.cp-app', '나'); await wait(20);
+const nick = [...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('닉네임')).querySelector('input');
+nick.value = '하루하루'; nick.dispatchEvent(new window.Event('input'));
+click('.cp-btn', '저장'); await wait(60);
+ok(/하루하루/.test(text()), '나: 닉네임 저장');
+// 서버 만들기 → 채널 → 보내기
+click('.cp-homebar button'); await wait(20);
+click('.cp-app', '메신저'); await wait(20);
+click('.cp-sv', '서버 만들기'); await wait(20);
+const nameIn = [...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('서버 이름')).querySelector('input');
+nameIn.value = '새벽 세 시 길드'; nameIn.dispatchEvent(new window.Event('input'));
+const newM = [...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('새 멤버')).querySelector('input');
+newM.value = '망고'; newM.dispatchEvent(new window.Event('input'));
+click('.cp-btn', '저장'); await wait(60);
+ok(/새벽 세 시 길드/.test(text()) && /# ?잡담|잡담/.test(text()) && /수다방/.test(text()) && /멤버 — 2/.test(text()), '서버: 채널·음성 채널·멤버');
+click('.cp-item', '잡담'); await wait(40);
+const ta2 = root().querySelector('.cp-comp textarea');
+ta2.value = '다들 있어?'; ta2.dispatchEvent(new window.Event('input'));
+click('.cp-send'); await wait(2900); await wait(150);
+ok(/어서 와 망고/.test(text()), '채널: 여러 명 채널 답장');
+// 서랍 탭
+ok(/연결됨/.test(tabRoot.textContent) && /설정 \(모든 채팅 공통\)/.test(tabRoot.textContent), '서랍: 연결 상태·설정');
+const pv = [...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '지금 보기');
+pv.dispatchEvent(new window.Event('click')); await wait(60);
+ok(/<connect_phone>/.test(tabRoot.textContent) && /새벽 세 시 길드 #잡담/.test(tabRoot.textContent), '서랍: 본편에 넣는 글 보기');
+teardown?.();
+console.log(`화면 점검 ${n}개 통과`);

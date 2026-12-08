@@ -1,0 +1,20 @@
+{
+  "version": "0.1.0",
+  "name": "커넥트폰",
+  "identifier": "connect_phone",
+  "author": "Ttealo",
+  "description": "채팅과 연결된 폰. 디스코드식 메신저·문자·나 설정, 폰에서 흐른 시간과 대화가 본편에 그대로 이어져요.",
+  "permissions": [
+    "interceptor",
+    "chats",
+    "chat_mutation",
+    "characters",
+    "personas",
+    "generation",
+    "ui_panels",
+    "app_manipulation"
+  ],
+  "entry_backend": "dist/backend.js",
+  "entry_frontend": "dist/frontend.js",
+  "minimum_lumiverse_version": "1.2.4"
+}

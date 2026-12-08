@@ -1,0 +1,507 @@
+import {
+  cleanPhone, cleanMe, cleanPerson, cleanServer, foldChat, buildView, clockNow, logAdd, logSet, threadKey, splitThread, participants,
+  parseReply, buildReplyMessages, buildInjection, organizeTargets, buildOrganizeMessages, parseNotes, recentStoryText, stripBlocks,
+  hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle,
+} from './core.js';
+
+// 커넥트폰 백엔드. 2026-12-08 Claude.
+// 저장(userStorage, 사용자별): settings.json / chats/<chatId>.json (그 채팅의 폰). 폰 파일이 있는 채팅만 "연결된" 채팅이다.
+// 본편 → 폰: 응답 끝 <connect> 블록을 채팅 기록에서 매번 다시 읽는다(스와이프·삭제에 맞음). 블록은 화면 표시에서만 지운다.
+// 폰 → 본편: 인터셉터가 지금 시각·폰 기억·최근 폰 대화·기록 방법을 맨 끝 system 메시지로 넣는다.
+const SETTINGS = 'settings.json';
+const ID_RE = /^[A-Za-z0-9_-]{4,80}$/;
+const phonePath = (chatId) => `chats/${chatId}.json`;
+const DEFAULTS = { connectionId: '', recentLimit: 30, autoOrganize: true, organizeAt: 20, sendMinutes: 1, temperature: 0.9, maxTokens: 1200 };
+const cleanSettings = (s = {}) => ({
+  connectionId: str(s.connectionId, 80),
+  recentLimit: clampInt(s.recentLimit, 5, 120, DEFAULTS.recentLimit),
+  autoOrganize: s.autoOrganize !== false,
+  organizeAt: clampInt(s.organizeAt, 10, 200, DEFAULTS.organizeAt),
+  sendMinutes: clampInt(s.sendMinutes, 0, 30, DEFAULTS.sendMinutes),
+  temperature: Math.min(2, Math.max(0, Number.isFinite(Number(s.temperature)) ? Number(s.temperature) : DEFAULTS.temperature)),
+  maxTokens: clampInt(s.maxTokens, 200, 8000, DEFAULTS.maxTokens),
+});
+
+export function start(api) {
+  const log = (lvl, msg) => { try { api.log?.[lvl]?.(`[커넥트폰] ${msg}`); } catch {} };
+  const queues = new Map();
+  const serial = (key, fn) => {
+    const next = (queues.get(key) || Promise.resolve()).catch(() => {}).then(fn);
+    queues.set(key, next);
+    return next;
+  };
+  const busy = new Map(); // `${user}:${chatId}` → Set(threadKey) 답장 생성 중
+
+  // ── 저장소 ──
+  const readJson = async (path, user, fallback) => {
+    try {
+      if (!(await api.userStorage.exists(path, user))) return fallback;
+      return await api.userStorage.getJson(path, { userId: user, fallback });
+    } catch { return fallback; }
+  };
+  const writeJson = (path, value, user) => api.userStorage.setJson(path, value, { userId: user, indent: 2 });
+  const loadSettings = async (user) => cleanSettings(await readJson(SETTINGS, user, {}));
+  const validChat = (id) => typeof id === 'string' && ID_RE.test(id);
+
+  const chatMessages = async (chatId) => {
+    if (!api.chat?.getMessages) return [];
+    try {
+      const list = await api.chat.getMessages(chatId);
+      return Array.isArray(list) ? list.map((m) => ({ id: m.id, role: m.role, name: m.name || '', content: typeof m.content === 'string' ? m.content : '' })) : [];
+    } catch (e) { log('warn', `채팅 기록을 읽지 못함 — ${e?.message || e}`); return []; }
+  };
+  const isGroup = (chat) => Array.isArray(chat?.metadata?.character_ids) && chat.metadata.character_ids.length > 0;
+  const memberIds = (chat) => (isGroup(chat) ? chat.metadata.character_ids : chat?.character_id ? [chat.character_id] : []).filter((x) => typeof x === 'string' && x);
+  const charCache = new Map();
+  const getChar = async (id, user) => {
+    const k = `${user}:${id}`;
+    const hit = charCache.get(k);
+    if (hit && Date.now() - hit.at < 5 * 60000) return hit.c;
+    let c = null;
+    try { c = await api.characters.get(id, user); } catch {}
+    charCache.set(k, { at: Date.now(), c });
+    return c;
+  };
+  const personaOf = async (user, personaId) => {
+    try {
+      if (personaId) { const p = await api.personas.get(personaId, user); if (p) return p; }
+      return await api.personas.getActive(user);
+    } catch { return null; }
+  };
+
+  // 폰 만들기·맞추기: 채팅의 캐릭터를 사람으로, 그룹채팅이면 서버 하나를 둔다(이미 있으면 건드리지 않음)
+  const syncCast = async (phone, chat, user) => {
+    let changed = false;
+    const ids = memberIds(chat);
+    for (const cid of ids) {
+      const pid = `c:${cid}`;
+      if (phone.people[pid]) continue;
+      const c = await getChar(cid, user);
+      if (!c?.name) continue;
+      phone.people[pid] = cleanPerson({ id: pid, name: c.name, characterId: cid });
+      changed = true;
+    }
+    if (isGroup(chat) && !phone.servers.some((s) => s.id === 'group')) {
+      phone.servers.unshift(cleanServer({ id: 'group', name: str(chat.name, 40) || '그룹', channels: [{ id: 'general', name: '일반' }, { id: 'voice', name: '수다방', kind: 'voice' }], members: ids.map((x) => `c:${x}`), auto: true }));
+      changed = true;
+    } else if (isGroup(chat)) {
+      const s = phone.servers.find((x) => x.id === 'group');
+      for (const x of ids) if (!s.members.includes(`c:${x}`) && phone.people[`c:${x}`]) { s.members.push(`c:${x}`); changed = true; }
+    }
+    return changed;
+  };
+  const loadPhone = async (chatId, user) => {
+    const raw = await readJson(phonePath(chatId), user, null);
+    return raw ? cleanPhone(raw, chatId) : null;
+  };
+  const savePhone = (phone, user) => writeJson(phonePath(phone.chatId), phone, user);
+
+  // 채팅 하나의 전체 상태
+  const ctxOf = async (chatId, user, { create = false, msgs = null } = {}) => {
+    if (!validChat(chatId)) throw new Error('채팅을 찾지 못했습니다.');
+    const chat = await api.chats.get(chatId, user);
+    if (!chat) throw new Error('채팅을 찾지 못했습니다.');
+    let phone = await loadPhone(chatId, user);
+    const persona = await personaOf(user, phone?.me.personaId);
+    if (!phone) {
+      if (!create) return { chat, phone: null, persona };
+      phone = cleanPhone({ chatId, me: cleanMe({ personaId: persona?.id || '', name: persona?.name || '나' }) }, chatId);
+      await syncCast(phone, chat, user);
+      await savePhone(phone, user);
+    } else if (await syncCast(phone, chat, user)) await savePhone(phone, user);
+    const list = msgs || (await chatMessages(chatId));
+    const fold = foldChat(list);
+    const personaName = persona?.name || phone.me.name;
+    const view = buildView(phone, fold, personaName);
+    const clock = clockNow(fold, phone);
+    return { chat, phone, persona, personaName, msgs: list, fold, view, clock };
+  };
+
+  // 화면에 보낼 것
+  const publicState = async (c, user) => {
+    const settings = await loadSettings(user);
+    if (!c.phone) return { connected: false, chatId: c.chat.id, chatName: c.chat.name || '', settings };
+    const b = busy.get(`${user}:${c.chat.id}`);
+    const threads = {};
+    for (const [k, list] of Object.entries(c.view.threads)) threads[k] = list.slice(-300).map(({ id, from, text, at, src, seq }) => ({ id, from, text, at, src, seq: seq || 0 }));
+    const active = await personaOf(user, '');
+    return {
+      connected: true,
+      chatId: c.chat.id,
+      chatName: c.chat.name || '',
+      group: isGroup(c.chat),
+      me: c.phone.me,
+      personaName: c.personaName,
+      personaMismatch: !!(active?.id && c.phone.me.personaId && active.id !== c.phone.me.personaId) ? active.name || '' : '',
+      people: c.view.people,
+      servers: c.view.servers,
+      threads,
+      statuses: c.view.statuses,
+      voice: c.view.voice,
+      busy: b ? [...b] : [],
+      clock: { known: c.clock.known, min: c.clock.min, label: fmtLabel(c.clock.min), full: fmtFull(c.clock.min), since: c.clock.since, sinceLabel: fmtSpan(c.clock.since), place: c.clock.place, raw: c.clock.raw, approx: !!c.clock.approx, src: c.clock.src || "", storyGroup: !!c.fold.storyGroup },
+      clockLog: c.phone.clockLog.slice(-30).reverse(),
+      memory: { notes: c.phone.memory.notes, pending: c.phone.msgs.filter((m) => m.seq > c.phone.memory.upto).length, at: c.phone.memory.at },
+      storyBlocks: c.fold.blocks,
+      settings,
+    };
+  };
+  const push = (user, chatId) => { try { api.sendToFrontend({ type: 'changed', chatId }, user); } catch {} };
+
+  // ── 생성 ──
+  let connCache = new Map();
+  const connList = async (user) => {
+    const hit = connCache.get(user);
+    if (hit && Date.now() - hit.at < 5 * 60000) return hit.list;
+    let list = [];
+    try { list = (await api.connections?.list?.(user)) || []; } catch {}
+    connCache.set(user, { at: Date.now(), list });
+    return list;
+  };
+  const callLLM = async (user, messages, settings) => {
+    const parameters = { temperature: settings.temperature, max_tokens: settings.maxTokens };
+    const base = { messages, parameters, userId: user, reasoning: { source: 'off' } };
+    let res;
+    if (settings.connectionId) {
+      const cn = (await connList(user)).find((x) => x.id === settings.connectionId);
+      res = await api.generate.raw({ type: 'raw', ...base, connection_id: settings.connectionId, ...(cn?.model ? { model: cn.model } : {}) });
+    } else res = await api.generate.quiet({ type: 'quiet', ...base });
+    const text = typeof res === 'string' ? res : res?.content ?? res?.text ?? res?.choices?.[0]?.message?.content ?? '';
+    return String(text || '');
+  };
+  const cardText = (c) => {
+    const parts = [c?.description, c?.personality].map((x) => stripBlocks(str(x, 6000)).replace(/<!--[\s\S]*?-->/g, '').trim()).filter(Boolean);
+    const t = parts.join('\n');
+    return t.length > 1800 ? `${t.slice(0, 1800)}…` : t;
+  };
+
+  const doReply = async (chatId, key, user) => {
+    const bk = `${user}:${chatId}`;
+    if (!busy.has(bk)) busy.set(bk, new Set());
+    const set = busy.get(bk);
+    if (set.has(key)) return { started: false };
+    set.add(key);
+    push(user, chatId);
+    try {
+      const settings = await loadSettings(user);
+      const c = await ctxOf(chatId, user);
+      if (!c.phone) throw new Error('이 채팅에 연결된 폰이 없습니다.');
+      const parts = participants(c.view, key);
+      if (!parts.length) throw new Error('답할 사람이 없습니다. 서버 멤버를 넣어 주세요.');
+      const cards = [];
+      for (const pid of parts.slice(0, 6)) {
+        const p = c.view.people[pid];
+        if (!p) continue;
+        const card = p.characterId ? await getChar(p.characterId, user) : null;
+        cards.push({ name: p.name, text: [p.nick !== p.name ? `닉네임: ${p.nick}` : '', card ? cardText(card) : '', p.note ? `메모: ${p.note}` : ''].filter(Boolean).join('\n') || '(정보 없음 — 이름과 대화 흐름에 맞게)' });
+      }
+      const personaText = c.persona?.description ? `페르소나: ${str(c.persona.description, 800)}` : '';
+      const messages = buildReplyMessages({ view: c.view, phone: c.phone, key, cards, personaText, recentStory: recentStoryText(c.msgs, c.personaName), clock: c.clock, personaName: c.personaName });
+      const text = await callLLM(user, messages, settings);
+      const lines = parseReply(text, c.view, parts);
+      if (!lines.length && !/답\s*없음/.test(text)) log('info', `답장 줄을 읽지 못함: ${text.slice(0, 120)}`);
+      await serial(user, async () => {
+        const cc = await ctxOf(chatId, user);
+        const phone = cc.phone;
+        let at = cc.clock.min;
+        for (const l of lines) {
+          if (l.add) { logAdd(phone, cc.fold, l.add, '답장'); if (at != null) at += l.add; }
+          phone.seq += 1;
+          const pos = { after: cc.fold.ids[cc.fold.ids.length - 1] || '', afterIdx: cc.fold.ids.length - 1 };
+          phone.msgs.push({ id: rid('m'), thread: key, from: l.from, text: l.text, at, ...pos, seq: phone.seq, ts: Date.now() });
+          // 처음 보는 임시 사람이 답했다면(본편에서만 나온 사람) 정식으로 저장
+          if (l.from.startsWith('x:') && cc.view.people[l.from] && !phone.people[l.from]) phone.people[l.from] = cleanPerson({ ...cc.view.people[l.from] });
+        }
+        await savePhone(phone, user);
+      });
+      if (settings.autoOrganize) maybeOrganize(chatId, user, settings).catch((e) => log('warn', `기억 정리 실패 — ${e?.message || e}`));
+      return { started: true, count: lines.length, silent: !lines.length };
+    } finally {
+      set.delete(key);
+      push(user, chatId);
+    }
+  };
+
+  const organizing = new Set();
+  const maybeOrganize = async (chatId, user, settings, force = false) => {
+    const k = `${user}:${chatId}`;
+    if (organizing.has(k)) return { skipped: true };
+    organizing.add(k);
+    try {
+      const c = await ctxOf(chatId, user);
+      if (!c.phone) return { skipped: true };
+      const pending = c.phone.msgs.filter((m) => m.seq > c.phone.memory.upto).length;
+      if (!force && pending < settings.organizeAt) return { skipped: true };
+      const targets = organizeTargets(c.phone, force ? 0 : 8);
+      if (!targets.length) return { skipped: true };
+      const text = await callLLM(user, buildOrganizeMessages({ view: c.view, phone: c.phone, targets }), { ...settings, temperature: 0.3 });
+      const notes = parseNotes(text);
+      const upto = targets[targets.length - 1].seq;
+      await serial(user, async () => {
+        const phone = await loadPhone(chatId, user);
+        phone.memory.notes = [...phone.memory.notes, ...notes].slice(-80);
+        phone.memory.upto = Math.max(phone.memory.upto, upto);
+        phone.memory.at = Date.now();
+        await savePhone(phone, user);
+      });
+      push(user, chatId);
+      return { added: notes.length, covered: targets.length };
+    } finally { organizing.delete(k); }
+  };
+
+  // ── 요청 ──
+  const handlers = {
+    async state({ chatId, create }, user) {
+      const id = chatId || (await api.chats.getActive(user))?.id;
+      if (!id) return { connected: false, chatId: '', settings: await loadSettings(user) };
+      return publicState(await ctxOf(id, user, { create: !!create }), user);
+    },
+    async saveMe({ chatId, me }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        c.phone.me = cleanMe({ ...c.phone.me, ...me, personaId: c.phone.me.personaId });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async adoptPersona({ chatId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const p = await personaOf(user, '');
+        if (!c.phone || !p) throw new Error('페르소나를 찾지 못했습니다.');
+        c.phone.me = cleanMe({ ...c.phone.me, personaId: p.id, name: p.name, nick: p.name });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async savePerson({ chatId, person }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        // 이미 있는 사람이거나 본편에서 나온 임시 사람(x:)이면 같은 id로, 아니면 새 사람
+        const id = person?.id && (c.phone.people[person.id] || String(person.id).startsWith('x:')) ? person.id : `n:${rid()}`;
+        const prev = c.phone.people[id] || c.view.people[id] || {};
+        const p = cleanPerson({ ...prev, ...person, id });
+        if (!p) throw new Error('이름을 적어 주세요.');
+        c.phone.people[p.id] = p;
+        await savePhone(c.phone, user);
+        return { ...(await publicState(await ctxOf(chatId, user), user)), personId: p.id };
+      });
+    },
+    async deletePerson({ chatId, personId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (String(personId).startsWith('c:')) throw new Error('채팅의 캐릭터는 지울 수 없습니다.');
+        delete c.phone.people[personId];
+        for (const s of c.phone.servers) s.members = s.members.filter((x) => x !== personId);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async saveServer({ chatId, server }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        // 새 멤버 이름(쉼표)은 사람으로 만든다
+        const members = [...(server.members || [])];
+        for (const name of String(server.newMembers || '').split(/[,，、\n]/).map((x) => x.trim()).filter(Boolean)) {
+          const hit = findPerson(c.phone, name);
+          if (hit) members.push(hit.id);
+          else { const p = cleanPerson({ name }); c.phone.people[p.id] = p; members.push(p.id); }
+        }
+        const prevIdx = c.phone.servers.findIndex((s) => s.id === server.id);
+        const channels = typeof server.channelText === 'string'
+          ? server.channelText.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean).map((x) => {
+            const voice = /^(🔊|보이스|음성)\s*/.test(x);
+            const name = x.replace(/^(🔊|보이스|음성)\s*/, '').replace(/^#/, '');
+            const old = prevIdx >= 0 ? c.phone.servers[prevIdx].channels.find((ch) => ch.name === name.replace(/\s+/g, '-') && ch.kind === (voice ? 'voice' : 'text')) : null;
+            return { id: old?.id || rid('c'), name, kind: voice ? 'voice' : 'text' };
+          })
+          : server.channels;
+        const s = cleanServer({ ...(prevIdx >= 0 ? c.phone.servers[prevIdx] : {}), ...server, id: prevIdx >= 0 ? c.phone.servers[prevIdx].id : server.id || undefined, channels, members, auto: false });
+        if (!s) throw new Error('서버 이름을 적어 주세요.');
+        if (prevIdx >= 0) c.phone.servers[prevIdx] = s; else c.phone.servers.push(s);
+        await savePhone(c.phone, user);
+        return { ...(await publicState(await ctxOf(chatId, user), user)), serverId: s.id };
+      });
+    },
+    async deleteServer({ chatId, serverId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        c.phone.servers = c.phone.servers.filter((s) => s.id !== serverId);
+        c.phone.msgs = c.phone.msgs.filter((m) => !m.thread.startsWith(`ch:${serverId}:`));
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async send({ chatId, thread, text }, user) {
+      const body = str(text, 4000).trim();
+      if (!body) throw new Error('보낼 글이 없습니다.');
+      if (!splitThread(thread)) throw new Error('대화방이 잘못되었습니다.');
+      return serial(user, async () => {
+        const settings = await loadSettings(user);
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        if (settings.sendMinutes) logAdd(c.phone, c.fold, settings.sendMinutes, '보냄');
+        const at = c.clock.known ? c.clock.min + settings.sendMinutes : null;
+        c.phone.seq += 1;
+        c.phone.msgs.push({ id: rid('m'), thread, from: 'me', text: body, at, after: c.fold.ids[c.fold.ids.length - 1] || '', afterIdx: c.fold.ids.length - 1, seq: c.phone.seq, ts: Date.now() });
+        // 본편에만 나온 임시 사람에게 DM을 보내면 사람으로 저장
+        const t = splitThread(thread);
+        if (t.kind !== 'ch' && t.person.startsWith('x:') && !c.phone.people[t.person] && c.view.people[t.person]) c.phone.people[t.person] = cleanPerson({ ...c.view.people[t.person] });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async reply({ chatId, thread }, user) {
+      // 오래 걸릴 수 있어 기다리지 않고 시작만 알린다. 끝나면 changed를 보낸다.
+      doReply(chatId, thread, user).catch((e) => {
+        log('warn', `답장 실패 — ${e?.message || e}`);
+        try { api.sendToFrontend({ type: 'error', chatId, thread, error: e?.message || String(e) }, user); } catch {}
+      });
+      return { started: true };
+    },
+    async deleteMessage({ chatId, messageId }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        c.phone.msgs = c.phone.msgs.filter((m) => m.id !== messageId);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async skip({ chatId, minutes }, user) {
+      const m = clampInt(minutes, 1, 60 * 24 * 365, 0);
+      if (!m) throw new Error('흐를 시간을 적어 주세요.');
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.clock.known) throw new Error('먼저 지금 시각을 정해 주세요.');
+        logAdd(c.phone, c.fold, m, '시간 굴리기');
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async setClock({ chatId, time, place }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        const patch = {};
+        if (typeof time === 'string' && time.trim()) {
+          const t = parseStoryTime(time, c.clock.min);
+          if (t == null) throw new Error('시각을 읽지 못했습니다. 예: 2026-03-14 23:40');
+          patch.min = t;
+        }
+        if (typeof place === 'string' && place.trim() !== (c.clock.place || '')) patch.place = place.trim();
+        logSet(c.phone, c.fold, patch);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async organize({ chatId }, user) {
+      const settings = await loadSettings(user);
+      const r = await maybeOrganize(chatId, user, settings, true);
+      return { ...(await publicState(await ctxOf(chatId, user), user)), organized: r };
+    },
+    async saveMemory({ chatId, notes }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        c.phone.memory.notes = String(notes || '').split(/\r?\n/).map((x) => x.replace(/^\s*[-*•]\s*/, '').trim()).filter(Boolean).slice(0, 80);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
+    async preview({ chatId }, user) {
+      const settings = await loadSettings(user);
+      const c = await ctxOf(chatId, user);
+      if (!c.phone) return { text: '' };
+      return { text: buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: c.personaName, recentLimit: settings.recentLimit }) };
+    },
+    async settings(_p, user) {
+      return { settings: await loadSettings(user), connections: (await connList(user)).map((x) => ({ id: x.id, name: x.name, model: x.model || '' })) };
+    },
+    async saveSettings({ settings }, user) {
+      const s = cleanSettings({ ...(await loadSettings(user)), ...settings });
+      await writeJson(SETTINGS, s, user);
+      return { settings: s };
+    },
+    async disconnect({ chatId }, user) {
+      return serial(user, async () => {
+        if (!validChat(chatId)) throw new Error('채팅이 잘못되었습니다.');
+        if (await api.userStorage.exists(phonePath(chatId), user)) await api.userStorage.delete(phonePath(chatId), user);
+        return { connected: false, chatId };
+      });
+    },
+  };
+
+  // ── 인터셉터: 연결된 채팅이면 맨 끝에 커넥트폰 블록을 넣는다 ──
+  const cutToPrompt = (all, messages, gen) => {
+    const hist = (messages || []).filter((m) => m && m.__isChatHistory === true);
+    const sid = hist[hist.length - 1]?.sourceMessageId;
+    if (sid) { const i = all.findIndex((m) => m.id === sid); if (i >= 0) return all.slice(0, i + 1); }
+    const list = all.slice();
+    while (list.length && list[list.length - 1].role === 'assistant' && !list[list.length - 1].content.trim()) list.pop();
+    if ((gen === 'swipe' || gen === 'regenerate') && list.length && list[list.length - 1].role === 'assistant') list.pop();
+    return list;
+  };
+  const intercept = async (messages, context) => {
+    try {
+      const chatId = context?.chatId;
+      const user = context?.userId;
+      if (!validChat(chatId) || !user || context.generationType === 'quiet') return messages;
+      if (!(await api.userStorage.exists(phonePath(chatId), user))) return messages;
+      const settings = await loadSettings(user);
+      const all = await chatMessages(chatId);
+      const c = await ctxOf(chatId, user, { msgs: cutToPrompt(all, messages, context.generationType) });
+      if (!c.phone) return messages;
+      const persona = context.personaId ? await personaOf(user, context.personaId) : null;
+      const text = buildInjection({ view: c.view, phone: c.phone, fold: c.fold, clock: c.clock, personaName: persona?.name || c.personaName, recentLimit: settings.recentLimit });
+      return [...messages, { role: 'system', content: text }];
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+      log('warn', `본편에 넣지 못함 — ${e?.message || e}`);
+      return messages;
+    }
+  };
+  const offInterceptor = api.registerInterceptor(intercept, { priority: 90, required: false });
+
+  // 화면 표시: 블록을 지우고, 폰 메시지가 있었으면 한 줄로 알림
+  try {
+    api.registerMessageContentProcessor?.(async (ctx) => {
+      if (ctx?.origin !== 'render' || typeof ctx.content !== 'string' || !hasBlock(ctx.content)) return undefined;
+      const note = blockSummary(ctx.content);
+      return { content: `${stripBlocks(ctx.content)}${note ? `\n\n*${note}*` : ''}` };
+    }, 70);
+  } catch (e) { log('warn', `표시 처리 등록 실패 — ${e?.message || e}`); }
+
+  const offMsg = api.onFrontendMessage(async (payload, userId, frontendSessionId) => {
+    if (typeof userId !== 'string' || !userId || !payload || typeof payload.requestId !== 'string') return;
+    let reply;
+    try {
+      const h = handlers[payload.type];
+      if (!h) throw new Error(`모르는 요청: ${payload.type}`);
+      reply = { ok: true, ...(await h(payload, userId)) };
+    } catch (e) {
+      reply = { ok: false, error: e?.message || String(e) };
+    }
+    api.sendToFrontend({ ...reply, requestId: payload.requestId }, userId, frontendSessionId ? { frontendSessionId } : undefined);
+  });
+
+  // 본편이 바뀌면 화면 새로 고침(블록에서 온 메시지·시각)
+  const offs = [];
+  for (const ev of ['GENERATION_ENDED', 'MESSAGE_EDITED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED']) {
+    try {
+      offs.push(api.on(ev, (payload, userId) => {
+        const chatId = payload?.chatId || payload?.chat_id || payload?.message?.chat_id;
+        if (userId && chatId) push(userId, chatId);
+      }));
+    } catch {}
+  }
+  try {
+    offs.push(api.on('CHAT_DELETED', async (payload, userId) => {
+      const id = payload?.id || payload?.chatId;
+      const user = typeof userId === 'string' && userId ? userId : payload?.userId;
+      if (validChat(id) && user) { try { if (await api.userStorage.exists(phonePath(id), user)) await api.userStorage.delete(phonePath(id), user); } catch {} }
+    }));
+  } catch {}
+
+  log('info', '준비됨');
+  return () => { offMsg?.(); offInterceptor?.(); for (const o of offs) { try { o?.(); } catch {} } };
+}
+if (typeof spindle !== 'undefined') start(spindle);
