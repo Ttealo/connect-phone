@@ -296,13 +296,25 @@ export function start(api) {
     // 추론: 고른 연결에 추론 설정이 묶여 있으면 그것을 따른다(생각 토큰 몫으로 max_tokens를 늘림). 아니면 끈다.
     const cn = connectionId ? (await connList(user)).find((x) => x.id === connectionId) : null;
     const think = !!(cn && cn.reasoning_bindings?.settings?.apiReasoning);
-    const parameters = { temperature: settings.temperature, max_tokens: settings.maxTokens + (think ? 4000 : 0) };
-    const base = { messages, parameters, userId: user, reasoning: { source: think ? 'inherit' : 'off' } };
-    let res;
-    if (connectionId) res = await api.generate.raw({ type: 'raw', ...base, connection_id: connectionId, ...(cn?.model ? { model: cn.model } : {}) });
-    else res = await api.generate.quiet({ type: 'quiet', ...base });
-    const text = typeof res === 'string' ? res : res?.content ?? res?.text ?? res?.choices?.[0]?.message?.content ?? '';
-    return String(text || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>\s*/gi, '').trim();
+    // Gemini 2.5·3.x는 추론을 꺼도(생각 설정을 안 보내도) 저절로 생각하고, 그 생각 토큰이 max_tokens를 먹는다 → 답이 중간에 잘림.
+    // 그래서 여유를 같이 준다(한도일 뿐, 쓴 만큼만 든다). 기본 연결(quiet)은 모델을 모르니 여유를 준다.
+    const roomy = think || !cn || /gemini|thinking|reason|r1\b/i.test(`${cn?.model || ''} ${cn?.provider || ''}`);
+    const gen = async (maxTokens) => {
+      const parameters = { temperature: settings.temperature, max_tokens: maxTokens };
+      const base = { messages, parameters, userId: user, reasoning: { source: think ? 'inherit' : 'off' } };
+      const res = connectionId
+        ? await api.generate.raw({ type: 'raw', ...base, connection_id: connectionId, ...(cn?.model ? { model: cn.model } : {}) })
+        : await api.generate.quiet({ type: 'quiet', ...base });
+      const text = typeof res === 'string' ? res : res?.content ?? res?.text ?? res?.choices?.[0]?.message?.content ?? '';
+      const why = String((res && typeof res === 'object' && (res.finish_reason ?? res.choices?.[0]?.finish_reason)) || '');
+      return { text: String(text || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>\s*/gi, '').trim(), cut: /length|max_tokens/i.test(why) };
+    };
+    const first = settings.maxTokens + (roomy ? 4000 : 0);
+    let r = await gen(first);
+    // 한도에 걸려 잘렸으면 한 번 더(한도를 넉넉히), 그래도 잘렸으면 끝의 덜 쓴 줄을 버린다
+    if (r.cut) { log('info', `답이 한도(${first})에서 잘려 다시 생성`); r = await gen(first * 2 + 4000); }
+    if (r.cut) { const lines = r.text.split('\n'); if (lines.length > 1) lines.pop(); r.text = lines.join('\n').trim(); }
+    return r.text;
   };
   // 한 사람의 카드: 주연은 큰 분량(거의 그대로), 조연은 작은 분량. 말투 줄·예시 대사를 먼저 넣는다.
   const cardOf = async (c, p, settings, user, empty) => {
@@ -1035,6 +1047,8 @@ export function start(api) {
       return serial(user, async () => {
         const c = await ctxOf(chatId, user);
         c.phone.memory.notes = String(notes || '').split(/\r?\n/).map((x) => x.replace(/^\s*[-*•]\s*/, '').trim()).filter(Boolean).slice(0, 80);
+        // 다 지우고 저장하면 「정리됨」 표시도 되돌려, [지금 정리하기]가 처음부터 다시 정리한다
+        if (!c.phone.memory.notes.length) { c.phone.memory.upto = 0; c.phone.memory.at = 0; }
         await savePhone(c.phone, user);
         return publicState(await ctxOf(chatId, user), user);
       });

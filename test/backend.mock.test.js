@@ -41,8 +41,8 @@ function fakeHost({ replies = [] } = {}) {
     personas: { get: async (id) => (id === persona.id ? persona : null), getActive: async () => persona },
     connections: { list: async () => [] },
     generate: {
-      quiet: async (req) => { calls.push(req); return { content: replyQueue.shift() ?? '(답 없음)' }; },
-      raw: async (req) => { calls.push(req); return { content: replyQueue.shift() ?? '(답 없음)' }; },
+      quiet: async (req) => { calls.push(req); const x = replyQueue.shift(); return x && typeof x === 'object' ? x : { content: x ?? '(답 없음)' }; },
+      raw: async (req) => { calls.push(req); const x = replyQueue.shift(); return x && typeof x === 'object' ? x : { content: x ?? '(답 없음)' }; },
     },
     registerInterceptor: (h) => { handlers.intercept = h; return () => {}; },
     registerMessageContentProcessor: (h) => { handlers.process = h; },
@@ -769,4 +769,23 @@ test('동작 버튼: 선톡 시험·본편 기억·폰 흐름은 결과를 기�
   await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
   for (let i = 0; i < 200 && !h.calls.length; i++) await new Promise((x) => setTimeout(x, 5));
   assert.match(h.calls[0].messages.find((m) => m.role === 'user').content, /말버릇 주의[^\n]*「\[시스템 메시지\]」\(2번\)/);
+});
+
+test('답이 한도에서 잘리면 넉넉한 한도로 한 번 더 — 그래도 잘리면 덜 쓴 끝 줄을 버린다, 폰 기억을 비우면 처음부터 다시', async () => {
+  const h = fakeHost({ replies: [
+    { content: '- [09:38 · DM 모카] 모카는 콜백이 서버 채널을 닫지 않고 또 밤을 새운', finish_reason: 'MAX_TOKENS' },
+    { content: '- [09:38 · DM 모카] 모카가 콜백의 밤샘을 걱정함.\n- [09:40 · DM 콜백] 콜백이 시트 검수를 약속', finish_reason: 'length' },
+  ] });
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  for (let i = 0; i < 3; i++) await h.ask('send', { chatId: 'chat1', thread: 'dm:c:cb', text: `메시지 ${i}` });
+  h.calls.length = 0;
+  const r = await h.ask('organize', { chatId: 'chat1' });
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls[0].parameters.max_tokens, 1200 + 4000); // 기본 연결(모델 모름) → 여유
+  assert.equal(h.calls[1].parameters.max_tokens, (1200 + 4000) * 2 + 4000);
+  assert.deepEqual(r.memory.notes, ['[09:38 · DM 모카] 모카가 콜백의 밤샘을 걱정함.']);
+  assert.equal(r.memory.pending, 0);
+  const e = await h.ask('saveMemory', { chatId: 'chat1', notes: '' });
+  assert.deepEqual([e.memory.notes.length, e.memory.pending], [0, 3]);
 });

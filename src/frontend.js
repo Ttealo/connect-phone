@@ -1695,6 +1695,7 @@ export function setup(ctx) {
           el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveMemory', { chatId: S.chatId, notes: memo.value }); D.memoText = null; }, '폰 기억 저장') }),
           el('button', { class: 'cp-dbtn', type: 'button', text: D.busy ? '정리 중…' : '지금 정리하기', disabled: D.busy || !d.memory.pending, title: '정리 안 된 폰 대화를 기억 줄로 정리(모델 1회 호출)', onclick: () => dact(async () => { S.d = await ask('organize', { chatId: S.chatId }, 120000); D.memoText = null; }, '폰 기억 정리 끝') }),
         ]));
+        box.append(el('div', { class: 'cp-hint', text: '줄을 고치거나 지운 뒤 [저장]. 다 지우고 저장하면 「정리됨」도 되돌려서, [지금 정리하기]가 폰 대화를 처음부터 다시 정리해요(모델 1회).' }));
         // 본편 기억·폰 흐름 고치기
         const st = d.story || { world: [], plot: [] };
         const fl = d.flow || { lines: [], pending: 0 };
