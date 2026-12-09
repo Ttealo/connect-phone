@@ -1979,6 +1979,13 @@ const CSS = `
 .cp-log{font-size:12px;color:var(--mut);display:flex;justify-content:space-between;border-bottom:1px solid #3f4147;padding:5px 0}
 .cp-center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px}
 .cp-drawer{padding:12px;display:flex;flex-direction:column;gap:12px;font-size:13px}
+.cp-root{position:relative}
+.cp-toast{position:absolute;left:50%;bottom:62px;transform:translateX(-50%);background:#111214e6;color:#fff;padding:7px 13px;border-radius:14px;font-size:12px;z-index:60;pointer-events:none;max-width:86%;text-align:center;box-shadow:0 4px 14px #0005;animation:cp-tin .15s ease-out}
+.cp-toast.cp-bad{background:#a12d2fe6}
+@keyframes cp-tin{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+.cp-dsaved{position:sticky;top:0;z-index:5;background:#2d7d46;color:#fff;padding:6px 10px;border-radius:6px;font-size:12px}
+.cp-dsaved.cp-bad{background:#a12d2f}
+.cp-hint{opacity:.72;font-size:11px;line-height:1.45;margin-top:-6px}
 .cp-drawer h4{margin:6px 0 0;font-size:13px}
 .cp-drawer pre{white-space:pre-wrap;font-size:11px;background:var(--lumiverse-fill-subtle,#0002);padding:8px;border-radius:6px;max-height:360px;overflow:auto}
 .cp-drawer label{display:flex;flex-direction:column;gap:3px;font-size:12px}
@@ -2105,9 +2112,37 @@ export function setup(ctx) {
   const markNoti = () => { const t = S.d?.notifs?.[0]?.ts || 0; if (t && t !== notiSeen()) { S.seen[S.chatId] = { ...(S.seen[S.chatId] || {}), noti: t }; lsSet('seen', S.seen); } };
   let refreshTimer = null;
   const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), 250); };
+  // 설정을 누르면 무엇이 바뀌었는지 작게 알려 주고(토스트), 다시 그려도 스크롤 자리를 지킨다
+  let lastTap = null; // { msg, at }
+  let keepScroll = false;
+  let toastT = null;
+  const toast = (msg, bad = false) => {
+    root.querySelector('.cp-toast')?.remove();
+    if (!msg) return;
+    root.append(el('div', { class: `cp-toast${bad ? ' cp-bad' : ''}`, text: msg }));
+    clearTimeout(toastT);
+    toastT = setTimeout(() => root.querySelector('.cp-toast')?.remove(), 2200);
+  };
+  // 누른 칩·버튼의 이름과 그 위 제목(<b>)으로 「제목: 고른 것」을 만든다
+  const headOf = (node) => { let n = node; for (let i = 0; n && i < 8; i++) { n = n.previousElementSibling; if (n?.tagName === 'B') return n.textContent.trim(); } return ''; };
+  const tapMsg = (t) => {
+    if (t.matches('input[type="color"]')) return `✓ ${t.closest('label')?.firstChild?.textContent || '색'} 바꿈`;
+    const name = (t.title || t.textContent || '').trim();
+    if (t.matches('.cp-chip, .cp-sw')) { const h = headOf(t.closest('.cp-chips, .cp-sws') || t); return `✓ ${h ? `${h}: ` : ''}${name}`; }
+    if (/저장|기본으로/.test(name)) return `✓ ${name === '저장' ? '저장했어요' : `${name} — 저장했어요`}`;
+    if (/정리|보기|불러오/.test(name)) return `✓ ${name} — 요청했어요`;
+    return '';
+  };
+  const noteTap = (e) => { const t = e.target?.closest?.('.cp-chip, .cp-sw, .cp-btn, input[type="color"]'); lastTap = t ? { msg: tapMsg(t), at: Date.now() } : null; };
   const act = async (fn) => {
-    try { const r = await fn(); if (r && 'connected' in r) S.d = r; S.error = ''; } catch (e) { S.error = e.message; }
+    let ok = true;
+    try { const r = await fn(); if (r && 'connected' in r) S.d = r; S.error = ''; } catch (e) { S.error = e.message; ok = false; }
+    const tap = lastTap && Date.now() - lastTap.at < 60000 ? lastTap : null; // 누른 것(저장을 기다리는 동안 버블로 기록됨)
+    lastTap = null;
+    keepScroll = true;
     render(); drawer.render();
+    if (!ok) toast(`저장하지 못했어요 — ${S.error}`, true);
+    else if (tap?.msg) toast(tap.msg);
   };
 
   // 안 읽은 수: 대화방마다 본 개수(채팅별)
@@ -2153,6 +2188,8 @@ export function setup(ctx) {
 
   // ══════════════ 폰 창 ══════════════
   const root = el('div', { class: 'cp-root' });
+  root.addEventListener('click', (e) => noteTap(e)); // 설정을 누르면 무엇을 바꿨는지 기억(저장 알림용). act는 저장을 기다린 뒤 읽는다
+  root.addEventListener('change', (e) => noteTap(e));
   const removeStyle = typeof ctx.dom?.addStyle === 'function' ? ctx.dom.addStyle(CSS) : null;
   let win = null;
   let frameEl = null; // 떠 있는 폰의 테두리(테마 따라 바뀜)
@@ -2211,6 +2248,10 @@ export function setup(ctx) {
       return;
     }
     chatParts = null;
+    // 저장 뒤 다시 그릴 때는(같은 화면이면) 스크롤 자리를 지킨다
+    const keep = keepScroll && renderedScreen === S.screen;
+    keepScroll = false;
+    const tops = keep ? [...root.querySelectorAll('.cp-scroll, .cp-feed')].map((x) => x.scrollTop) : [];
     applyTheme();
     root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people', 'sns', 'set', 'board', 'web', 'noti'].includes(S.screen));
     root.replaceChildren(statusBar(), screenEl(), el('div', { class: 'cp-homebar' }, [
@@ -2218,7 +2259,10 @@ export function setup(ctx) {
       el('button', { type: 'button', title: '홈', 'aria-label': '홈', html: NAV.home, onclick: () => go('home') }),
       el('button', { type: 'button', title: '뒤로', 'aria-label': '뒤로', html: NAV.back, onclick: goBack }),
     ]));
+    renderedScreen = S.screen;
+    if (tops.length) [...root.querySelectorAll('.cp-scroll, .cp-feed')].forEach((x, i) => { if (tops[i] != null) x.scrollTop = tops[i]; });
   }
+  let renderedScreen = null;
   function applyTheme() {
     const t = S.d?.theme || { style: 'glossy', palette: 'lavender', frame: 'silver' };
     const c = themeColors(t);
@@ -3205,6 +3249,7 @@ export function setup(ctx) {
   const tab = ctx.ui.registerDrawerTab({ id: 'connect-phone', title: '커넥트폰', shortName: '커넥트폰', description: '채팅과 연결된 폰', keywords: ['phone', 'discord', 'messenger', '폰', '메신저', '커넥트폰'], headerTitle: '커넥트폰', iconSvg: I.phone });
   const D = { settings: null, connections: [], preview: '', memoText: null, busy: false, msg: '', prompts: null, pkey: '', ptext: null, ns: null, kindState: null, kopen: {}, presets: null, presetBlocks: null };
   const drawerBox = el('div');
+  const scrollParent = (node) => { for (let n = node?.parentElement; n; n = n.parentElement) { const o = typeof getComputedStyle === 'function' ? getComputedStyle(n).overflowY : ''; if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n; } return document.scrollingElement || null; };
   tab.root.append(drawerBox);
   if (!removeStyle) tab.root.append(el('style', { text: CSS }));
   const drawer = {
@@ -3213,7 +3258,9 @@ export function setup(ctx) {
       try { const n = S.d?.connected ? unreadWhere(() => true) + snsUnread() + commUnread() : 0; tab.setBadge?.(n ? String(n) : null); } catch {}
       const d = S.d;
       const s = D.settings || d?.settings;
-      const dact = async (fn) => { D.busy = true; drawer.render(); try { await fn(); D.msg = ''; } catch (e) { D.msg = e.message; } D.busy = false; drawer.render(); };
+      // msg = 성공하면 서랍 위에 잠깐 보일 「무엇을 저장했는지」
+      const dact = async (fn, msg = '') => { D.busy = true; drawer.render(); try { await fn(); D.msg = ''; if (msg) drawer.flash(msg); } catch (e) { D.msg = e.message; drawer.flash(`저장하지 못했어요 — ${e.message}`, true); } D.busy = false; drawer.render(); };
+      const hint = (text) => el('div', { class: 'cp-hint', text });
       const box = el('div', { class: 'cp-drawer' });
       box.append(el('div', { class: 'cp-row' }, [el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '📱 폰 열기', onclick: () => toggle(true) })]));
       if (D.msg) box.append(el('div', { style: 'color:#f23f43', text: D.msg }));
@@ -3226,8 +3273,8 @@ export function setup(ctx) {
         box.append(el('h4', { text: `폰 기억 (${d.memory.notes.length}줄) — 본편에 늘 들어가요` }));
         const memo = el('textarea', { rows: 8, value: D.memoText ?? d.memory.notes.map((n) => `- ${n}`).join('\n'), oninput: (e) => { D.memoText = e.target.value; } });
         box.append(memo, el('div', { class: 'cp-row' }, [
-          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveMemory', { chatId: S.chatId, notes: memo.value }); D.memoText = null; }) }),
-          el('button', { class: 'cp-dbtn', type: 'button', text: D.busy ? '정리 중…' : '지금 정리하기', disabled: D.busy || !d.memory.pending, title: '정리 안 된 폰 대화를 기억 줄로 정리(모델 1회 호출)', onclick: () => dact(async () => { S.d = await ask('organize', { chatId: S.chatId }, 120000); D.memoText = null; }) }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveMemory', { chatId: S.chatId, notes: memo.value }); D.memoText = null; }, '폰 기억 저장') }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: D.busy ? '정리 중…' : '지금 정리하기', disabled: D.busy || !d.memory.pending, title: '정리 안 된 폰 대화를 기억 줄로 정리(모델 1회 호출)', onclick: () => dact(async () => { S.d = await ask('organize', { chatId: S.chatId }, 120000); D.memoText = null; }, '폰 기억 정리 끝') }),
         ]));
         // 본편 기억·폰 흐름 고치기
         const st = d.story || { world: [], plot: [] };
@@ -3238,14 +3285,14 @@ export function setup(ctx) {
         const wTa = el('textarea', { rows: 5, placeholder: '세계(한 줄에 하나)', value: D.worldText ?? lines(st.world), oninput: (e) => { D.worldText = e.target.value; } });
         const pTa = el('textarea', { rows: 7, placeholder: '줄거리(한 줄에 하나)', value: D.plotText ?? lines(st.plot), oninput: (e) => { D.plotText = e.target.value; } });
         box.append(el('label', {}, ['세계', wTa]), el('label', {}, ['줄거리', pTa]), el('div', { class: 'cp-row' }, [
-          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveDigest', { chatId: S.chatId, world: wTa.value, plot: pTa.value }); D.worldText = D.plotText = null; }) }),
-          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('story') ? '정리 중…' : '지금 정리', disabled: D.busy || jobOn('story'), title: '켜진 로어북과 본편을 다시 정리(모델 1회, 끝나면 여기 반영)', onclick: () => dact(async () => { D.worldText = D.plotText = null; await ask('storyRefresh', { chatId: S.chatId }); }) }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveDigest', { chatId: S.chatId, world: wTa.value, plot: pTa.value }); D.worldText = D.plotText = null; }, '본편 기억 저장') }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('story') ? '정리 중…' : '지금 정리', disabled: D.busy || jobOn('story'), title: '켜진 로어북과 본편을 다시 정리(모델 1회, 끝나면 여기 반영)', onclick: () => dact(async () => { D.worldText = D.plotText = null; await ask('storyRefresh', { chatId: S.chatId }); }, '본편 기억 정리를 시작했어요(끝나면 여기 반영)') }),
         ]));
         box.append(el('h4', { text: `폰 흐름 (${fl.lines.length}줄) — 본편에 들어가는 SNS·커뮤니티·웹·뉴스 줄거리 · 정리 전 ${fl.pending}개` }));
         const fTa = el('textarea', { rows: 6, value: D.flowText ?? lines(fl.lines), oninput: (e) => { D.flowText = e.target.value; } });
         box.append(fTa, el('div', { class: 'cp-row' }, [
-          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveDigest', { chatId: S.chatId, flow: fTa.value }); D.flowText = null; }) }),
-          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('flow') ? '정리 중…' : '지금 정리', disabled: D.busy || !fl.pending || jobOn('flow'), onclick: () => dact(async () => { D.flowText = null; await ask('recap', { chatId: S.chatId }); }) }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveDigest', { chatId: S.chatId, flow: fTa.value }); D.flowText = null; }, '폰 흐름 저장') }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('flow') ? '정리 중…' : '지금 정리', disabled: D.busy || !fl.pending || jobOn('flow'), onclick: () => dact(async () => { D.flowText = null; await ask('recap', { chatId: S.chatId }); }, '폰 흐름 정리를 시작했어요') }),
         ]));
         box.append(el('h4', { text: '본편에 넣는 글' }), el('div', { class: 'cp-row' }, [el('button', { class: 'cp-dbtn', type: 'button', text: '지금 보기', onclick: () => dact(async () => { D.preview = (await ask('preview', { chatId: S.chatId })).text; }) })]));
         if (D.preview) box.append(el('pre', { text: D.preview }));
@@ -3260,14 +3307,19 @@ export function setup(ctx) {
         const conn = el('select', { onchange: (e) => { ns.connectionId = e.target.value; } }, connOpts(ns.connectionId, '본편 연결과 같음'));
         const num = (k, label, min, max) => el('label', {}, [label, el('input', { type: 'number', min: String(min), max: String(max), value: String(ns[k]), oninput: (e) => { ns[k] = Number(e.target.value); } })]);
         const auto = el('input', { type: 'checkbox', checked: ns.autoOrganize, onchange: (e) => { ns.autoOrganize = e.target.checked; } });
-        const save = el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '설정 저장', disabled: D.busy, onclick: () => dact(async () => { const { prompts: _p, ...rest } = ns; const r = await ask('saveSettings', { settings: rest }); D.settings = r.settings; D.kindState = r.kindState || D.kindState; D.ns = null; if (S.d) S.d.settings = D.settings; }) });
+        const save = el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '설정 저장', disabled: D.busy, onclick: () => dact(async () => { const { prompts: _p, ...rest } = ns; const r = await ask('saveSettings', { settings: rest }); D.settings = r.settings; D.kindState = r.kindState || D.kindState; D.ns = null; if (S.d) S.d.settings = D.settings; }, '설정 저장 — 다음 생성부터 적용') });
         box.append(
           el('label', {}, ['기본 연결 — 종류별 연결을 비우면 이것을 써요', conn]),
+          hint('폰 안의 모든 생성(답장·선톡·SNS·커뮤니티·웹·정리)이 쓰는 모델. 비우면 본편 연결로 조용히 생성해요. 아래 종류별 설정에서 종류마다 바꿀 수 있어요.'),
           num('recentLimit', '본편에 원문으로 넣을 최근 폰 메시지 수', 5, 120),
+          hint('본편 응답을 만들 때, 아직 기억으로 정리 안 된 폰 메시지 중 최근 몇 통을 원문 그대로 넣을지. 많을수록 본편이 폰 대화를 자세히 알지만 프롬프트가 길어져요.'),
           el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [auto, '폰 메시지가 쌓이면 자동으로 기억 정리']),
           num('organizeAt', '자동 정리 기준(정리 안 된 메시지 수)', 10, 200),
+          hint('정리 안 된 폰 메시지가 이만큼 쌓이면 최근 8통만 남기고 나머지를 「폰 기억」 줄로 줄여요(모델 1회).'),
           num('sendMinutes', '내가 메시지 1통 보낼 때 흐르는 분', 0, 30),
+          hint('폰에서 메시지를 보내면 이야기 시계가 이만큼 흘러요. 0이면 안 흘러요.'),
           num('maxTokens', '답장 최대 토큰', 200, 8000),
+          hint('폰 안 생성 한 번에 모델이 쓸 수 있는 최대 길이. 연결에 추론이 묶여 있으면 4,000을 더해요. 커뮤니티 새 글·웹 페이지·본편 기억은 최소 2,000.'),
           num('mainBudget', '주연 카드 분량(글자) — 카드를 거의 그대로', 1500, 20000),
           num('subBudget', '조연 카드 분량(글자) — 말투·예시 대사 중심으로 짧게', 500, 8000),
           el('div', { style: 'opacity:.75;font-size:11.5px', text: '주연·조연은 폰 → 사람 → 고치기에서 정해요. 카드가 있는 사람은 처음엔 주연이에요. 어느 쪽이든 말투 줄과 예시 대사를 먼저 넣고, 넘치는 만큼 카드 나머지만 줄여요.' }),
@@ -3283,26 +3335,28 @@ export function setup(ctx) {
             el('summary', { style: 'cursor:pointer', text: `${KINDS[k].label}${st ? ` — ${st.conn}${st.own ? '' : ' (기본)'} · 한국어 자연화 ${st.korean ? '켜짐' : '꺼짐'}` : ''}` }),
             el('div', { style: 'opacity:.75;font-size:11.5px;margin:4px 0', text: `이 종류의 지침: ${KINDS[k].keys.map((x) => P?.info?.[x]?.label || x).join(', ')}${KINDS[k].voice ? ' · 인물 말투 지침이 함께 붙어요' : ''}` }),
             el('label', {}, ['연결', el('select', { 'data-kind': k, 'data-f': 'conn', onchange: (e) => { kc.connectionId = e.target.value; } }, connOpts(kc.connectionId, '기본 연결 따름'))]),
+            hint('이 종류의 생성만 이 모델로 해요. 「기본 연결 따름」이면 위의 기본 연결을 써요.'),
             el('label', {}, ['한국어 자연화 지침(核心规则)', el('select', { 'data-kind': k, 'data-f': 'ko', onchange: (e) => { kc.koGuide = e.target.value; } }, [['auto', '자동 — 중국 쪽 모델(DeepSeek·Qwen·GLM·Kimi…)일 때 켬'], ['on', '켬'], ['off', '끔']].map(([v, t]) => el('option', { value: v, text: t, selected: kc.koGuide === v })))]),
+            hint('번역투·조사·주어 반복·직역을 막는 규칙을 지침 맨 끝에 붙여요. 자동은 이 종류가 실제로 쓰는 연결의 이름·모델명을 보고 정해요(제목 줄에 지금 켜짐/꺼짐).'),
             el('label', {}, ['더할 지침 — 이 종류의 기본 지침 뒤에 붙어요(비우면 없음)', el('textarea', { 'data-kind': k, 'data-f': 'extra', rows: 4, value: kc.extra || '', placeholder: '예: 메시지는 더 짧게, 이모지는 아껴서', oninput: (e) => { kc.extra = e.target.value; } })]),
           );
           box.append(det);
         }
-        box.append(el('div', { style: 'opacity:.75;font-size:11.5px', text: '기본 지침 자체를 바꾸려면 아래 「지침」에서 고쳐 쓰세요. 이 칸들은 [설정 저장]으로 함께 저장돼요.' }), save);
+        box.append(hint('기본 지침 자체를 바꾸려면 아래 「지침」에서 고쳐 쓰세요. 위 칸들과 종류별 칸은 [설정 저장]을 눌러야 저장되고, 다음 생성부터 적용돼요.'), save);
         // 본편 프리셋 블록 고르기: 블록마다 종류별 체크(바로 저장)
         const picks = s.presetPicks || [];
-        const savePicks = (list) => dact(async () => { const r = await ask('saveSettings', { settings: { presetPicks: list.filter((x) => x.kinds.length) } }); D.settings = r.settings; D.kindState = r.kindState || D.kindState; if (D.ns) D.ns.presetPicks = r.settings.presetPicks; if (S.d) S.d.settings = D.settings; });
+        const savePicks = (list, msg) => dact(async () => { const r = await ask('saveSettings', { settings: { presetPicks: list.filter((x) => x.kinds.length) } }); D.settings = r.settings; D.kindState = r.kindState || D.kindState; if (D.ns) D.ns.presetPicks = r.settings.presetPicks; if (S.d) S.d.settings = D.settings; }, msg);
         const togglePick = (pr, b, kind, on) => {
           const list = picks.map((x) => ({ ...x, kinds: [...x.kinds] }));
           let x = list.find((q) => q.presetId === pr.id && q.blockId === b.id);
           if (!x) { x = { presetId: pr.id, blockId: b.id, name: b.name, presetName: pr.name, kinds: [] }; list.push(x); }
           x.kinds = on ? [...new Set([...x.kinds, kind])] : x.kinds.filter((q) => q !== kind);
-          savePicks(list);
+          savePicks(list, `「${b.name}」 ${on ? '넣음' : '뺌'} — ${KINDS[kind].label}`);
         };
         box.append(el('h4', { text: '본편 프리셋에서 넣을 블록 — 종류별로 체크' }));
         box.append(picks.length ? el('div', {}, picks.map((x) => el('div', { style: 'font-size:12px' }, [
           `· ${x.presetName} / ${x.name} (${x.kinds.map((q) => KINDS[q]?.label || q).join('·')}) `,
-          el('button', { class: 'cp-dbtn', type: 'button', style: 'padding:0 6px', text: '빼기', disabled: D.busy, onclick: () => savePicks(picks.filter((q) => q !== x)) }),
+          el('button', { class: 'cp-dbtn', type: 'button', style: 'padding:0 6px', text: '빼기', disabled: D.busy, onclick: () => savePicks(picks.filter((q) => q !== x), `「${x.name}」 뺌`) }),
         ]))) : el('div', { style: 'opacity:.75;font-size:12px', text: '고른 블록 없음 — 커넥트폰 지침만 들어가요.' }));
         const pb = D.presetBlocks;
         box.append(!D.presets
@@ -3340,12 +3394,22 @@ export function setup(ctx) {
           ta,
           el('div', { style: 'opacity:.75;font-size:11.5px', text: '출력 형식 표시([글 -N], [댓글], DM 이름:, [세계] 같은 것)는 확장이 그대로 읽으니 바꾸지 마세요. 본편 기록(<connect>) 형식은 여기서 바뀌지 않아요.' }),
           el('div', { class: 'cp-row' }, [
-            el('button', { class: 'cp-dbtn', type: 'button', text: '지침 저장', disabled: D.busy, onclick: () => dact(async () => { P.current = (await ask('savePrompt', { key, text: ta.value })).current; D.ptext = null; }) }),
-            el('button', { class: 'cp-dbtn', type: 'button', text: '기본값으로', disabled: D.busy || (!changed(key) && D.ptext == null), onclick: async () => { if (await confirmBox(`「${P.info[key]?.label || key}」 지침을 기본값으로 되돌릴까요?`)) dact(async () => { P.current = (await ask('savePrompt', { key, text: '' })).current; D.ptext = null; }); } }),
+            el('button', { class: 'cp-dbtn', type: 'button', text: '지침 저장', disabled: D.busy, onclick: () => dact(async () => { P.current = (await ask('savePrompt', { key, text: ta.value })).current; D.ptext = null; }, `지침 「${P.info[key]?.label || key}」 저장`) }),
+            el('button', { class: 'cp-dbtn', type: 'button', text: '기본값으로', disabled: D.busy || (!changed(key) && D.ptext == null), onclick: async () => { if (await confirmBox(`「${P.info[key]?.label || key}」 지침을 기본값으로 되돌릴까요?`)) dact(async () => { P.current = (await ask('savePrompt', { key, text: '' })).current; D.ptext = null; }, `지침 「${P.info[key]?.label || key}」 기본값으로`); } }),
           ]),
         ].filter(Boolean));
       }
+      // 다시 그려도 서랍 스크롤 자리를 지킨다(바깥 스크롤 칸)
+      const sp = scrollParent(r);
+      const top = sp ? sp.scrollTop : 0;
+      if (D.saved) box.prepend(el('div', { class: `cp-dsaved${D.saved.bad ? ' cp-bad' : ''}`, text: D.saved.text }));
       r.replaceChildren(box);
+      if (sp) sp.scrollTop = top;
+    },
+    flash(text, bad = false) {
+      D.saved = { text: bad ? text : `✓ ${text}`, bad };
+      clearTimeout(D.savedT);
+      D.savedT = setTimeout(() => { D.saved = null; drawer.render(); }, 2600);
     },
   };
   const loadSettings = async () => {

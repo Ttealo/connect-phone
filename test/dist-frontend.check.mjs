@@ -281,6 +281,7 @@ click('.cp-app', '설정'); await wait(20);
 ok(/본편 화면에 폰 기록/.test(text()) && [...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '웹·뉴스'), '설정: 본편 기록 켜짐·종류');
 click('.cp-chip', '웹·뉴스'); await wait(60);
 ok(![...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '웹·뉴스'), '설정: 기록 종류 끄기');
+ok(root().querySelector('.cp-toast')?.textContent === '✓ 본편 화면에 폰 기록: 웹·뉴스', '설정: 바꾸면 무엇이 바뀌었는지 알림');
 // 설정: 본편 기억·폰 흐름
 ok(/본편 기억\(폰 안 생성에 쓰는 세계·줄거리\)/.test(text()) && [...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '10메시지') && /폰 흐름\(본편에 들어가는 줄거리\)/.test(text()), '설정: 본편 기억 주기·폰 흐름');
 click('.cp-chip', '20메시지'); await wait(60);
@@ -324,6 +325,7 @@ bud.value = '1200'; bud.dispatchEvent(new window.Event('input'));
 [...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '설정 저장').dispatchEvent(new window.Event('click', { bubbles: true }));
 await wait(80);
 let st = files.get('user1|settings.json');
+ok(/✓ 설정 저장 — 다음 생성부터 적용/.test(tabRoot.querySelector('.cp-dsaved')?.textContent || ''), '서랍: 저장하면 위에 저장 표시');
 ok(st.kinds.msg.connectionId === 'k2' && st.kinds.msg.extra === '메시지는 더 짧게' && st.kinds.sns.connectionId === 'k1' && st.kinds.web.koGuide === 'on' && st.kinds.comm.connectionId === '' && st.subBudget === 1200 && st.mainBudget === 8000, '서랍: 종류별 연결·지침·분량 저장');
 ok(/DeepSeek V4\.1 Flash · deepseek-v4\.1-flash · 한국어 자연화 켜짐/.test(kdet()[0].querySelector('summary').textContent) && /보조 · flash · 한국어 자연화 꺼짐/.test(kdet()[1].querySelector('summary').textContent) && /웹 — 본편 연결 \(기본\) · 한국어 자연화 켜짐/.test(kdet()[3].querySelector('summary').textContent), '서랍: 저장 뒤 종류별 실제 상태(자동=DeepSeek면 켜짐)');
 // 서랍: 본편 프리셋 블록 고르기
@@ -338,6 +340,7 @@ cbx('sns').checked = true; cbx('sns').dispatchEvent(new window.Event('change'));
 st = files.get('user1|settings.json');
 ok(st.presetPicks.length === 1 && st.presetPicks[0].kinds.join() === 'msg,sns' && st.kinds.msg.connectionId === 'k2' && /본편 프리셋 \/ 문체 블록 \(메신저·SNS\)/.test(tabRoot.textContent), '서랍: 블록 체크 저장(다른 설정 유지)');
 cbx('msg').checked = false; cbx('msg').dispatchEvent(new window.Event('change')); await wait(60);
+ok(/「문체 블록」 뺌 — 메신저/.test(tabRoot.querySelector('.cp-dsaved')?.textContent || ''), '서랍: 블록 체크 바꾸면 표시');
 ok(files.get('user1|settings.json').presetPicks[0].kinds.join() === 'sns' && cbx('sns').hasAttribute('checked') && !cbx('msg').hasAttribute('checked'), '서랍: 블록 체크 빼기');
 // 지침 목록: 종류 표시와 말투 지침
 ok([...dsel().options].find((o) => o.value === 'reply').textContent.startsWith('[메신저] ') && [...dsel().options].find((o) => o.value === 'story').textContent.startsWith('[정리] ') && [...dsel().options].some((o) => o.value === 'voice'), '서랍: 지침 목록에 종류·말투 지침');
