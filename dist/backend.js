@@ -1747,7 +1747,7 @@ export function start(api) {
   // 스토리그룹 캐릭터 목록(chat.metadata.story_group.cast)도 사람으로 맞춘다:
   // - 같은 카드는 같은 사람(c:카드id). 이름·별칭이 같은 기존 사람(직접 추가한 조연)이 있으면 새로 만들지 않고 카드를 잇는다.
   // - 본편에서 아직 만나지 않은 인물은 활동 「안 함」, 관계·핵심인물 줄에 나오면 「가끔」. 사용자가 고친 뒤에는 건드리지 않는다.
-  // - 목록에서 빠져도 폰에서 지우지 않는다(주고받은 기록 보존).
+  // - 목록에서 빠져도 폰에서 지우지 않는다(주고받은 기록 보존). 별칭은 목록을 그대로 따른다(0.10.5).
   const syncStory = (phone, chat, msgs) => {
     const cast = storyCastOf(chat);
     if (!cast.length) return false;
@@ -1759,8 +1759,9 @@ export function start(api) {
       const cur = phone.people[pid] || Object.values(phone.people).find((p) => p.characterId === m.id);
       if (cur) {
         if (cur.story && cur.actAuto && seen && cur.activity === 0) { cur.activity = 2; changed = true; }
-        const al = m.aliases.filter((a) => !cur.aliases.includes(a));
-        if (cur.story && al.length) { cur.aliases = [...cur.aliases, ...al].slice(0, 8); changed = true; }
+        // 스토리 인물의 별칭은 출연진 목록을 그대로 따른다(목록에서 별칭을 바꾸거나 지우면 폰도 따라감)
+        const al = m.aliases.slice(0, 8);
+        if (cur.story && al.join('') !== cur.aliases.join('')) { cur.aliases = al; changed = true; }
         continue;
       }
       // 이름이 정확히 같은(앞부분만 같은 것은 아님) 카드 없는 사람

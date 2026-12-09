@@ -602,6 +602,10 @@ test('스토리그룹 캐릭터 목록: 사람으로 맞추기·같은 이름은
   s = await h.ask('savePerson', { chatId: 'chat1', person: { id: 'c:mg', name: '망고', activity: 0 } });
   s = await h.ask('state', { chatId: 'chat1' });
   assert.equal(s.people['c:mg'].activity, 0);
+  // 목록에서 별칭을 바꾸면 폰도 따라간다(옛 별칭은 빠짐)
+  h.chats.chat1.metadata.story_group.cast[1].aliases = ['하나', '하냥'];
+  s = await h.ask('state', { chatId: 'chat1' });
+  assert.deepEqual(s.people['c:hn'].aliases, ['하나', '하냥']);
   // 목록에서 빠져도 지우지 않음
   h.chats.chat1.metadata = { story_group: { v: 1, on: true, cast: [] } };
   s = await h.ask('state', { chatId: 'chat1' });
