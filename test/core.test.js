@@ -331,3 +331,83 @@ test('지침: 영문 기본값·자리 채우기·덮어쓰기', async () => {
   const msgs = buildNewsMessages({ view: buildView(phone, foldChat([]), '하루'), phone, recentStory: '', clock: { known: false }, personaName: '하루', news: [], prompts: { news: 'Headlines for {{owner}} in {{world}}.' } });
   assert.match(msgs[0].content, /^Headlines for 하루 in the same world and era as the story/);
 });
+
+// ── 0.10.0: 종류별 설정·인물 카드 ──
+import { castCard, personCard, presetText, systemExtras, addSystem, isCnModel, kindOf, KIND_IDS, cleanKinds, cleanPresetPicks, GUIDES, PROMPTS } from '../src/core.js';
+
+test('종류: 지침 키마다 하나의 종류, 본편 주입·말투 지침은 종류 없음', () => {
+  assert.deepEqual(KIND_IDS, ['msg', 'sns', 'comm', 'web', 'memo']);
+  assert.deepEqual(['reply', 'proactive', 'feed', 'snsReact', 'board', 'commReact', 'search', 'page', 'news', 'organize', 'flow', 'story'].map(kindOf), ['msg', 'msg', 'sns', 'sns', 'comm', 'comm', 'web', 'web', 'web', 'memo', 'memo', 'memo']);
+  assert.equal(kindOf('inject'), '');
+  assert.equal(kindOf('voice'), '');
+  const k = cleanKinds({ msg: { connectionId: 'a', koGuide: 'on', extra: '짧게' }, sns: { koGuide: '이상' }, zzz: {} });
+  assert.deepEqual(Object.keys(k), KIND_IDS);
+  assert.deepEqual(k.msg, { connectionId: 'a', koGuide: 'on', extra: '짧게' });
+  assert.equal(k.sns.koGuide, 'auto');
+  assert.deepEqual(cleanPresetPicks([{ presetId: 'p', blockId: 'b', kinds: ['msg', 'zz', 'msg'] }, { presetId: 'p', blockId: 'c', kinds: [] }]).map((p) => p.kinds), [['msg']]);
+});
+
+test('중국 쪽 모델 판별', () => {
+  assert.equal(isCnModel({ name: '[SNS·휴대폰·구독] DeepSeek V4.1 Flash', model: 'deepseek-v4.1-flash' }), true);
+  assert.equal(isCnModel({ name: 'Qwen 3', model: 'qwen3-max' }), true);
+  assert.equal(isCnModel({ name: 'Claude', model: 'claude-sonnet-5-5' }), false);
+  assert.equal(isCnModel(null), false);
+});
+
+test('프리셋 블록 글: 그 종류에 체크한 것만, 매크로 치환', () => {
+  const blocks = new Map([['p:a', { id: 'a', name: '문체', content: '{{user}}와 {{char}}는 {{random::x}}자연스럽게' }], ['p:m', { id: 'm', name: '표시', content: 'x', marker: true }], ['p:e', { id: 'e', content: '  ' }]]);
+  const picks = [{ presetId: 'p', blockId: 'a', name: '문체', kinds: ['msg'] }, { presetId: 'p', blockId: 'm', kinds: ['msg'] }, { presetId: 'p', blockId: 'e', kinds: ['msg'] }];
+  const t = presetText(picks, blocks, 'msg', { owner: '하루', names: '콜백, 망고' });
+  assert.match(t, /## 문체\n하루와 콜백, 망고는 자연스럽게/);
+  assert.match(t, /format above wins/);
+  assert.equal(presetText(picks, blocks, 'sns', { owner: '하루' }), '');
+});
+
+test('system 덧붙이기: 말투 지침은 메신저·SNS·커뮤니티만, 순서 = 말투 → 프리셋 → 더할 지침 → 한국어', () => {
+  const ex = systemExtras({ kind: 'msg', prompts: {}, preset: '[P]', extra: '더 짧게', korean: true });
+  assert.equal(ex.length, 4);
+  assert.match(ex[0], /^VOICE GUIDE/);
+  assert.equal(ex[1], '[P]');
+  assert.match(ex[2], /\[Extra guidance for 메신저\]\n더 짧게/);
+  assert.equal(ex[3], GUIDES.korean);
+  assert.deepEqual(systemExtras({ kind: 'web', prompts: {} }), []);
+  assert.match(systemExtras({ kind: 'sns', prompts: { voice: '내 말투 규칙' } })[0], /^내 말투 규칙$/);
+  const m = addSystem([{ role: 'system', content: 'A' }, { role: 'user', content: 'U' }], ['B', 'C']);
+  assert.equal(m[0].content, 'A\n\nB\n\nC');
+  assert.equal(m[1].content, 'U');
+  assert.ok(PROMPTS.voice);
+});
+
+test('인물 카드: 말투 줄·예시 대사 먼저, 주연은 거의 그대로, 조연은 짧게', () => {
+  const long = '배경 '.repeat(1500); // 4,500자
+  const card = {
+    name: '두부',
+    description: `${long}\n말투: 반말, 끝에 "~다냥"을 가끔 붙임\n  - {{user}}를 "주인"이라 부름\n외모: 하얀 고양이`,
+    personality: '느긋함',
+    mes_example: '<START>\n{{user}}: 뭐해\n{{char}}: "밥 시간이다냥. {{user}} 빨리"\n<START>\n{{char}}: "졸려… 나중에 해"',
+    post_history_instructions: '{{char}}는 절대 존댓말을 쓰지 않는다',
+  };
+  const t = castCard(card, { name: '두부', user: '하루', budget: 8000 });
+  assert.ok(t.indexOf('말투: 반말') < t.indexOf('배경'), '말투가 카드보다 먼저');
+  assert.match(t, /말투: 반말[^\n]*\n  - 하루를 "주인"이라 부름/); // 들여쓴 말투 줄도 함께, {{user}} 치환
+  assert.match(t, /"밥 시간이다냥. 하루 빨리"/);
+  assert.match(t, /"졸려… 나중에 해"/); // <START> 묶음마다 하나씩
+  assert.match(t, /지킬 것: 두부는 절대 존댓말을 쓰지 않는다/);
+  assert.match(t, /외모: 하얀 고양이/); // 주연 분량이면 뒤쪽도 남음
+  const main = personCard({ name: '두부', nick: '두부', tier: 'main' }, card, { owner: '하루', mainBudget: 8000, subBudget: 1500 });
+  const sub = personCard({ name: '두부', nick: '두부', tier: 'npc', note: '고양이 친구' }, card, { owner: '하루', mainBudget: 8000, subBudget: 1500 });
+  assert.equal(main.name, '두부');
+  assert.equal(sub.name, '두부 (supporting)');
+  assert.ok(main.text.length > 4500 && sub.text.length < 1900, `${main.text.length} / ${sub.text.length}`);
+  assert.match(sub.text, /말투: 반말/); // 조연도 말투는 남음
+  assert.match(sub.text, /메모: 고양이 친구/);
+  assert.doesNotMatch(sub.text, /외모: 하얀 고양이/);
+  assert.match(personCard({ name: '엑스', tier: 'npc' }, null).text, /정보 없음/);
+});
+
+test('사람: 주연/조연 직접 정하기', () => {
+  assert.equal(cleanPerson({ id: 'c:1', name: '모카' }).tier, 'main');
+  assert.equal(cleanPerson({ id: 'c:1', name: '모카', role: 'npc' }).tier, 'npc');
+  assert.equal(cleanPerson({ id: 'n:1', name: '엑스', role: 'main' }).tier, 'main');
+  assert.equal(cleanPerson({ id: 'n:1', name: '엑스', role: 'zz' }).role, '');
+});

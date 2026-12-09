@@ -1,5 +1,5 @@
 {
-  "version": "0.9.0",
+  "version": "0.10.0",
   "name": "커넥트폰",
   "identifier": "connect_phone",
   "author": "Ttealo",
@@ -11,6 +11,7 @@
     "characters",
     "world_books",
     "personas",
+    "presets",
     "generation",
     "ui_panels",
     "app_manipulation"

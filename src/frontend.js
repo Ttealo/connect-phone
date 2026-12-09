@@ -1,4 +1,4 @@
-import { STATUSES, PALETTE, ACTIVITY, splitThread, threadKey, fmtHM, fmtDay, fmtFull, dayKey, colorOf } from './core.js';
+import { STATUSES, PALETTE, ACTIVITY, splitThread, threadKey, fmtHM, fmtDay, fmtFull, dayKey, colorOf, KINDS, KIND_IDS, kindOf } from './core.js';
 
 // 커넥트폰 화면. 2026-12-08 Claude.
 // 폰 창: 넓은 화면은 떠 있는 폰(createFloatWidget), 좁은 화면은 앱 화면 전체(mountApp), 안 되면 오른쪽 붙이기(dock).
@@ -1488,20 +1488,25 @@ export function setup(ctx) {
       drawAct();
       const snsBox = el('input', { type: 'checkbox', checked: e.sns !== false, onchange: (ev) => { e.sns = ev.target.checked; } });
       const main = String(e.id || '').startsWith('c:');
+      // 주연/조연(0.10.0): 프롬프트에 카드를 얼마나 넣을지. 자동 = 카드 있으면 주연
+      const roleBox = el('div', { class: 'cp-chips cp-role' });
+      const drawRole = () => roleBox.replaceChildren(...[['', `자동(${main ? '주연' : '조연'})`], ['main', '주연'], ['npc', '조연']].map(([v, name]) => el('button', { class: `cp-chip${(e.role || '') === v ? ' cp-on' : ''}`, type: 'button', 'data-role': v, text: name, onclick: () => { e.role = v; drawRole(); } })));
+      drawRole();
       box.append(
         el('b', { text: e.id ? `${main ? '주연' : '조연·NPC'} 고치기` : '조연·NPC 추가' }),
-        el('div', { class: 'cp-mut', text: main ? '채팅 캐릭터(주연)는 카드 내용을 그대로 써요. 여기서는 폰에서의 모습만 정해요.' : '카드가 없는 인물이라 메모가 곧 설정이에요. 짧게: 관계·성격·말투.' }),
+        el('div', { class: 'cp-mut', text: main ? '카드가 있는 인물이에요. 카드는 그대로 두고, 여기서는 폰에서의 모습과 주연/조연만 정해요.' : '카드가 없는 인물이라 메모가 곧 설정이에요. 짧게: 관계·성격·말투.' }),
         main ? null : el('label', { class: 'cp-f' }, ['이름', inp('name')]),
         el('label', { class: 'cp-f' }, ['메신저 닉네임', inp('nick')]),
         el('label', { class: 'cp-f' }, ['메모(성격·관계·말투)', area('note', '예: 같은 서버 플레이어. 고양이 집사, ㅋㅋ 많이 씀, 콜백을 놀림')]),
         el('label', { class: 'cp-f' }, ['활동량 — SNS 글·선톡이 얼마나 잦은지', actBox]),
+        el('label', { class: 'cp-f' }, ['주연/조연 — 주연은 카드를 거의 그대로, 조연은 말투·예시 중심으로 짧게 넣어요', roleBox]),
         el('label', { class: 'cp-row', style: 'font-size:13px' }, [snsBox, 'SNS 계정 있음']),
         el('label', { class: 'cp-f' }, ['SNS 핸들(@ 없이)', inp('handle', 'mango_cat')]),
         el('label', { class: 'cp-f' }, ['SNS 소개', area('bio', '프로필에 보이는 한 줄', 2)]),
         imgField(e, e.nick || e.name || '?', S.d.people[e.id]?.color, charAv(S.d.people[e.id])),
         bannerField(e),
         el('div', { class: 'cp-row' }, [
-          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note, activity: e.activity, sns: e.sns !== false, handle: e.handle, bio: e.bio, avatar: e.avatar || '', banner: e.banner || '' } }); S.edit = null; return r; }) }),
+          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note, activity: e.activity, role: e.role || '', sns: e.sns !== false, handle: e.handle, bio: e.bio, avatar: e.avatar || '', banner: e.banner || '' } }); S.edit = null; return r; }) }),
           el('button', { class: 'cp-btn cp-sec', type: 'button', text: '취소', onclick: () => { S.edit = null; render(); } }),
           e.id && !main && !e.id.startsWith('x:') ? el('button', { class: 'cp-btn cp-danger', type: 'button', text: '삭제', onclick: async () => { if (await confirmBox(`「${e.name}」을(를) 지울까요? 주고받은 메시지는 남아요.`)) act(async () => { const r = await ask('deletePerson', { chatId: S.chatId, personId: e.id }); S.edit = null; return r; }); } }) : null,
         ]),
@@ -1519,7 +1524,7 @@ export function setup(ctx) {
           p.note ? el('div', { class: 'cp-sub', text: p.note }) : null,
         ]),
         el('button', { class: 'cp-link', type: 'button', text: 'DM', onclick: () => openThread(threadKey.dm(id)) }),
-        el('button', { class: 'cp-link', type: 'button', text: p.auto ? '조연으로' : '고치기', onclick: () => { S.edit = { kind: 'person', id, name: p.name, nick: p.nick, note: p.note, activity: p.activity ?? 2, sns: p.sns !== false, handle: p.handle, bio: p.bio, avatar: p.avatar || '', banner: p.banner || '' }; render(); } }),
+        el('button', { class: 'cp-link', type: 'button', text: p.auto ? '조연으로' : '고치기', onclick: () => { S.edit = { kind: 'person', id, name: p.name, nick: p.nick, note: p.note, activity: p.activity ?? 2, role: p.role || '', sns: p.sns !== false, handle: p.handle, bio: p.bio, avatar: p.avatar || '', banner: p.banner || '' }; render(); } }),
       ]);
       const groups = [['주연 — 채팅 캐릭터', (id, p) => id.startsWith('c:')], ['조연·NPC', (id, p) => !id.startsWith('c:') && !p.auto], ['본편에서 나온 사람', (id, p) => p.auto]];
       for (const [label, pred] of groups) {
@@ -1548,7 +1553,7 @@ export function setup(ctx) {
 
   // ══════════════ 서랍 탭: 설정·폰 기억·본편에 넣는 글 ══════════════
   const tab = ctx.ui.registerDrawerTab({ id: 'connect-phone', title: '커넥트폰', shortName: '커넥트폰', description: '채팅과 연결된 폰', keywords: ['phone', 'discord', 'messenger', '폰', '메신저', '커넥트폰'], headerTitle: '커넥트폰', iconSvg: I.phone });
-  const D = { settings: null, connections: [], preview: '', memoText: null, busy: false, msg: '', prompts: null, pkey: '', ptext: null };
+  const D = { settings: null, connections: [], preview: '', memoText: null, busy: false, msg: '', prompts: null, pkey: '', ptext: null, ns: null, kindState: null, kopen: {}, presets: null, presetBlocks: null };
   const drawerBox = el('div');
   tab.root.append(drawerBox);
   if (!removeStyle) tab.root.append(el('style', { text: CSS }));
@@ -1596,22 +1601,77 @@ export function setup(ctx) {
         if (D.preview) box.append(el('pre', { text: D.preview }));
         box.append(el('h4', { text: '연결 끊기' }), el('button', { class: 'cp-dbtn', type: 'button', text: '이 채팅의 폰 지우기', onclick: async () => { if (await confirmBox('이 채팅의 폰(프로필·서버·폰 메시지·폰 기억·시간 기록)을 모두 지우고 연결을 끊을까요? 본편 대화는 그대로예요.')) dact(async () => { await ask('disconnect', { chatId: S.chatId }); await refresh(); }); } }));
       }
-      // 설정
+      // 설정 — 고친 내용은 D.ns(초안)에 두었다가 [설정 저장]으로 한 번에 저장
       if (s) {
         box.append(el('h4', { text: '설정 (모든 채팅 공통)' }));
-        const ns = { ...s };
-        const conn = el('select', { onchange: (e) => { ns.connectionId = e.target.value; } }, [el('option', { value: '', text: '기본 연결(본편과 같음)' }), ...D.connections.map((c) => el('option', { value: c.id, text: `${c.name}${c.model ? ` · ${c.model}` : ''}`, selected: c.id === s.connectionId }))]);
-        const num = (k, label, min, max) => el('label', {}, [label, el('input', { type: 'number', min: String(min), max: String(max), value: String(s[k]), oninput: (e) => { ns[k] = Number(e.target.value); } })]);
-        const auto = el('input', { type: 'checkbox', checked: s.autoOrganize, onchange: (e) => { ns.autoOrganize = e.target.checked; } });
+        const ns = (D.ns ||= JSON.parse(JSON.stringify(s)));
+        ns.kinds ||= {};
+        const connOpts = (cur, emptyText) => [el('option', { value: '', text: emptyText }), ...D.connections.map((c) => el('option', { value: c.id, text: `${c.name}${c.model ? ` · ${c.model}` : ''}`, selected: c.id === cur }))];
+        const conn = el('select', { onchange: (e) => { ns.connectionId = e.target.value; } }, connOpts(ns.connectionId, '본편 연결과 같음'));
+        const num = (k, label, min, max) => el('label', {}, [label, el('input', { type: 'number', min: String(min), max: String(max), value: String(ns[k]), oninput: (e) => { ns[k] = Number(e.target.value); } })]);
+        const auto = el('input', { type: 'checkbox', checked: ns.autoOrganize, onchange: (e) => { ns.autoOrganize = e.target.checked; } });
+        const save = el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '설정 저장', disabled: D.busy, onclick: () => dact(async () => { const { prompts: _p, ...rest } = ns; const r = await ask('saveSettings', { settings: rest }); D.settings = r.settings; D.kindState = r.kindState || D.kindState; D.ns = null; if (S.d) S.d.settings = D.settings; }) });
         box.append(
-          el('label', {}, ['폰 답장·정리에 쓸 연결', conn]),
+          el('label', {}, ['기본 연결 — 종류별 연결을 비우면 이것을 써요', conn]),
           num('recentLimit', '본편에 원문으로 넣을 최근 폰 메시지 수', 5, 120),
           el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [auto, '폰 메시지가 쌓이면 자동으로 기억 정리']),
           num('organizeAt', '자동 정리 기준(정리 안 된 메시지 수)', 10, 200),
           num('sendMinutes', '내가 메시지 1통 보낼 때 흐르는 분', 0, 30),
           num('maxTokens', '답장 최대 토큰', 200, 8000),
-          el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '설정 저장', onclick: () => dact(async () => { const { prompts: _p, ...rest } = ns; D.settings = (await ask('saveSettings', { settings: rest })).settings; if (S.d) S.d.settings = D.settings; }) }),
+          num('mainBudget', '주연 카드 분량(글자) — 카드를 거의 그대로', 1500, 20000),
+          num('subBudget', '조연 카드 분량(글자) — 말투·예시 대사 중심으로 짧게', 500, 8000),
+          el('div', { style: 'opacity:.75;font-size:11.5px', text: '주연·조연은 폰 → 사람 → 고치기에서 정해요. 카드가 있는 사람은 처음엔 주연이에요. 어느 쪽이든 말투 줄과 예시 대사를 먼저 넣고, 넘치는 만큼 카드 나머지만 줄여요.' }),
         );
+        // 종류별 설정: 연결 · 한국어 자연화 · 더할 지침
+        box.append(el('h4', { text: '종류별 설정 — 앱 화면마다 연결·지침 따로' }));
+        for (const k of KIND_IDS) {
+          const kc = (ns.kinds[k] ||= { connectionId: '', koGuide: 'auto', extra: '' });
+          const st = D.kindState?.[k];
+          const P = D.prompts;
+          const det = el('details', { open: !!D.kopen[k], ontoggle: (e) => { D.kopen[k] = e.target.open; } });
+          det.append(
+            el('summary', { style: 'cursor:pointer', text: `${KINDS[k].label}${st ? ` — ${st.conn}${st.own ? '' : ' (기본)'} · 한국어 자연화 ${st.korean ? '켜짐' : '꺼짐'}` : ''}` }),
+            el('div', { style: 'opacity:.75;font-size:11.5px;margin:4px 0', text: `이 종류의 지침: ${KINDS[k].keys.map((x) => P?.info?.[x]?.label || x).join(', ')}${KINDS[k].voice ? ' · 인물 말투 지침이 함께 붙어요' : ''}` }),
+            el('label', {}, ['연결', el('select', { 'data-kind': k, 'data-f': 'conn', onchange: (e) => { kc.connectionId = e.target.value; } }, connOpts(kc.connectionId, '기본 연결 따름'))]),
+            el('label', {}, ['한국어 자연화 지침(核心规则)', el('select', { 'data-kind': k, 'data-f': 'ko', onchange: (e) => { kc.koGuide = e.target.value; } }, [['auto', '자동 — 중국 쪽 모델(DeepSeek·Qwen·GLM·Kimi…)일 때 켬'], ['on', '켬'], ['off', '끔']].map(([v, t]) => el('option', { value: v, text: t, selected: kc.koGuide === v })))]),
+            el('label', {}, ['더할 지침 — 이 종류의 기본 지침 뒤에 붙어요(비우면 없음)', el('textarea', { 'data-kind': k, 'data-f': 'extra', rows: 4, value: kc.extra || '', placeholder: '예: 메시지는 더 짧게, 이모지는 아껴서', oninput: (e) => { kc.extra = e.target.value; } })]),
+          );
+          box.append(det);
+        }
+        box.append(el('div', { style: 'opacity:.75;font-size:11.5px', text: '기본 지침 자체를 바꾸려면 아래 「지침」에서 고쳐 쓰세요. 이 칸들은 [설정 저장]으로 함께 저장돼요.' }), save);
+        // 본편 프리셋 블록 고르기: 블록마다 종류별 체크(바로 저장)
+        const picks = s.presetPicks || [];
+        const savePicks = (list) => dact(async () => { const r = await ask('saveSettings', { settings: { presetPicks: list.filter((x) => x.kinds.length) } }); D.settings = r.settings; D.kindState = r.kindState || D.kindState; if (D.ns) D.ns.presetPicks = r.settings.presetPicks; if (S.d) S.d.settings = D.settings; });
+        const togglePick = (pr, b, kind, on) => {
+          const list = picks.map((x) => ({ ...x, kinds: [...x.kinds] }));
+          let x = list.find((q) => q.presetId === pr.id && q.blockId === b.id);
+          if (!x) { x = { presetId: pr.id, blockId: b.id, name: b.name, presetName: pr.name, kinds: [] }; list.push(x); }
+          x.kinds = on ? [...new Set([...x.kinds, kind])] : x.kinds.filter((q) => q !== kind);
+          savePicks(list);
+        };
+        box.append(el('h4', { text: '본편 프리셋에서 넣을 블록 — 종류별로 체크' }));
+        box.append(picks.length ? el('div', {}, picks.map((x) => el('div', { style: 'font-size:12px' }, [
+          `· ${x.presetName} / ${x.name} (${x.kinds.map((q) => KINDS[q]?.label || q).join('·')}) `,
+          el('button', { class: 'cp-dbtn', type: 'button', style: 'padding:0 6px', text: '빼기', disabled: D.busy, onclick: () => savePicks(picks.filter((q) => q !== x)) }),
+        ]))) : el('div', { style: 'opacity:.75;font-size:12px', text: '고른 블록 없음 — 커넥트폰 지침만 들어가요.' }));
+        const pb = D.presetBlocks;
+        box.append(!D.presets
+          ? el('button', { class: 'cp-dbtn', type: 'button', text: '프리셋 목록 불러오기', onclick: () => dact(async () => { D.presets = (await ask('presets')).presets; }) })
+          : el('select', { onchange: (e) => { const id = e.target.value; D.presetBlocks = null; if (id) dact(async () => { D.presetBlocks = await ask('presetBlocks', { presetId: id }); }); else drawer.render(); } }, [
+            el('option', { value: '', text: '프리셋 고르기…' }), ...D.presets.map((x) => el('option', { value: x.id, selected: pb?.preset?.id === x.id, text: x.name })),
+          ]));
+        if (pb) {
+          box.append(el('div', { class: 'cp-pblocks', style: 'max-height:360px;overflow:auto;border:1px solid #8884;border-radius:8px;padding:6px' }, pb.blocks.length ? pb.blocks.map((b) => {
+            const x = picks.find((q) => q.presetId === pb.preset.id && q.blockId === b.id);
+            const cb = (kind) => el('label', { style: 'flex-direction:row;display:inline-flex;align-items:center;gap:2px;margin-right:8px;white-space:nowrap' }, [el('input', { type: 'checkbox', 'data-block': b.id, 'data-kind': kind, checked: !!x?.kinds?.includes(kind), disabled: D.busy, onchange: (e) => togglePick(pb.preset, b, kind, e.target.checked) }), KINDS[kind].label]);
+            return el('div', { style: 'padding:4px 0;border-bottom:1px solid #8883', title: b.preview }, [
+              el('div', {}, [el('b', { text: b.name }), el('span', { style: 'opacity:.7', text: ` · ${b.size}자${b.enabled ? '' : ' · 본편에선 꺼짐'}` })]),
+              el('div', {}, KIND_IDS.map(cb)),
+              el('div', { style: 'font-size:11px;opacity:.7', text: b.preview.slice(0, 120) }),
+            ]);
+          }) : [el('div', { text: '넣을 수 있는 글 블록이 없어요.' })]));
+        }
+        box.append(el('div', { style: 'opacity:.75;font-size:11.5px', text: '고른 블록은 생성할 때마다 프리셋에서 다시 읽어요. {{user}}는 폰 주인, {{char}}는 그 생성의 인물들로 바뀌어요. 출력 형식 규칙과 부딪히면 커넥트폰 형식이 먼저예요. 권한 「presets」가 필요해요.' }));
       }
       // 지침(프롬프트): 영문 기본값을 고쳐 쓰기·되돌리기
       if (D.prompts) {
@@ -1621,7 +1681,7 @@ export function setup(ctx) {
         const changed = (k) => !!P.current[k];
         const cur = P.current[key] || P.defaults[key];
         box.append(el('h4', { text: '지침 (모든 채팅 공통) — 기본값은 영문' }));
-        const pick = el('select', { onchange: (e) => { D.pkey = e.target.value; D.ptext = null; drawer.render(); } }, keys.map((k) => el('option', { value: k, text: `${P.info[k]?.label || k}${changed(k) ? ' ✎ 고침' : ''}`, selected: k === key })));
+        const pick = el('select', { onchange: (e) => { D.pkey = e.target.value; D.ptext = null; drawer.render(); } }, keys.map((k) => el('option', { value: k, text: `${kindOf(k) ? `[${KINDS[kindOf(k)].label}] ` : ''}${P.info[k]?.label || k}${changed(k) ? ' ✎ 고침' : ''}`, selected: k === key })));
         const ta = el('textarea', { rows: 16, style: 'font-family:ui-monospace,monospace;font-size:11.5px', value: D.ptext ?? cur, oninput: (e) => { D.ptext = e.target.value; } });
         const vars = Object.entries(P.info[key]?.vars || {});
         box.append(...[
@@ -1639,7 +1699,7 @@ export function setup(ctx) {
     },
   };
   const loadSettings = async () => {
-    try { const r = await ask('settings'); D.settings = r.settings; D.connections = r.connections || []; } catch {}
+    try { const r = await ask('settings'); D.settings = r.settings; D.connections = r.connections || []; D.kindState = r.kindState || null; D.ns = null; } catch {}
     try { D.prompts = await ask('prompts'); } catch {}
     drawer.render();
   };

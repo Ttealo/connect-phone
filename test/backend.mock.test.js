@@ -629,3 +629,117 @@ test('스토리그룹 캐릭터 목록: 직접 추가해 둔 같은 이름의 �
   assert.equal(Object.values(s.people).filter((p) => p.characterId === 'mg').length, 1);
   assert.equal(Object.values(s.people).find((p) => p.name === '망고스틴').characterId, '');
 });
+
+// ── 0.10.0: 종류별 연결·지침·한국어 자연화·프리셋 블록·주연/조연 ──
+test('종류별: 연결·더할 지침·프리셋 블록·한국어 자연화가 그 종류의 생성에만 들어간다', async () => {
+  const h = fakeHost({ replies: ['[+1] 콜백: 왔냐', '[글 -10] 콜백: 세션 준비\n[좋아요] 3', '[뉴스 -5] 연합: 맑음 | 하루 종일', '- [03-14 23:41 · DM 콜백] 늦음'] });
+  h.api.connections.list = async () => [
+    { id: 'ds', name: '[SNS·휴대폰·구독] DeepSeek V4.1 Flash', model: 'deepseek-v4.1-flash' },
+    { id: 'cl', name: 'Claude', model: 'claude-sonnet-5-5' },
+    { id: 'gm', name: 'Gemini', model: 'gemini-3-pro' },
+  ];
+  h.api.presets = {
+    list: async () => ({ data: [{ id: 'pre1', name: '본편 프리셋' }] }),
+    get: async (id) => (id === 'pre1' ? { id: 'pre1', name: '본편 프리셋', prompt_order: [
+      { id: 'b1', name: '문체 블록', content: '{{user}}의 폰 속 {{char}}는 생생하게.' },
+      { id: 'b2', name: 'SNS 블록', content: 'SNS는 해시태그 적게.' },
+      { id: 'mk', name: 'chatHistory', marker: true },
+    ] } : null),
+  };
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  const r = await h.ask('saveSettings', { settings: {
+    connectionId: 'gm',
+    kinds: { msg: { connectionId: 'ds', koGuide: 'auto', extra: '메신저 더할 지침' }, sns: { connectionId: 'cl', koGuide: 'auto', extra: 'SNS 더할 지침' }, web: { koGuide: 'on' }, memo: { koGuide: 'off' } },
+    presetPicks: [{ presetId: 'pre1', blockId: 'b1', name: '문체 블록', presetName: '본편 프리셋', kinds: ['msg'] }, { presetId: 'pre1', blockId: 'b2', name: 'SNS 블록', presetName: '본편 프리셋', kinds: ['sns'] }],
+  } });
+  // 서랍에 보일 상태
+  assert.deepEqual(Object.fromEntries(Object.entries(r.kindState).map(([k, v]) => [k, [v.own, v.korean]])), { msg: [true, true], sns: [true, false], comm: [false, false], web: [false, true], memo: [false, false] });
+  assert.match(r.kindState.msg.conn, /DeepSeek/);
+  assert.match(r.kindState.comm.conn, /Gemini/);
+  const sysOf = (req) => req.messages.find((m) => m.role === 'system').content;
+  const wait = async (pred) => { for (let i = 0; i < 200; i++) { if (pred()) return; await new Promise((x) => setTimeout(x, 5)); } throw new Error('시간 초과'); };
+  // 메신저: DeepSeek, 말투 지침 + 문체 블록({{user}}·{{char}} 치환) + 메신저 지침 + 核心规则
+  await h.ask('send', { chatId: 'chat1', thread: 'dm:c:cb', text: '나 왔어' });
+  await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
+  await wait(() => h.calls.length >= 1);
+  let req = h.calls[0], sys = sysOf(req);
+  assert.equal(req.connection_id, 'ds');
+  assert.match(sys, /^You play the people inside a phone messenger/);
+  assert.match(sys, /VOICE GUIDE/);
+  assert.match(sys, /## 문체 블록\n하루의 폰 속 콜백는 생생하게\./);
+  assert.match(sys, /메신저 더할 지침/);
+  assert.match(sys, /# 核心规则/);
+  assert.doesNotMatch(sys, /SNS 블록|SNS 더할 지침/);
+  assert.ok(sys.indexOf('VOICE GUIDE') < sys.indexOf('문체 블록') && sys.indexOf('문체 블록') < sys.indexOf('메신저 더할 지침') && sys.indexOf('메신저 더할 지침') < sys.indexOf('核心规则'));
+  // SNS: Claude(중국 쪽 아님 → 자동이라 核心规则 없음), SNS 블록·SNS 지침만
+  await h.ask('snsRefresh', { chatId: 'chat1' });
+  await wait(() => h.calls.length >= 2);
+  req = h.calls[1]; sys = sysOf(req);
+  assert.equal(req.connection_id, 'cl');
+  assert.match(sys, /VOICE GUIDE/);
+  assert.match(sys, /SNS는 해시태그 적게\./);
+  assert.match(sys, /SNS 더할 지침/);
+  assert.doesNotMatch(sys, /核心规则|문체 블록|메신저 더할 지침/);
+  // 웹: 연결은 기본(Gemini), 한국어 자연화 「켬」이라 붙음, 말투 지침 없음
+  await new Promise((x) => setTimeout(x, 30));
+  await h.ask('newsRefresh', { chatId: 'chat1' });
+  await wait(() => h.calls.length >= 3);
+  req = h.calls[2]; sys = sysOf(req);
+  assert.equal(req.connection_id, 'gm');
+  assert.match(sys, /# 核心规则/);
+  assert.doesNotMatch(sys, /VOICE GUIDE|문체 블록|SNS 블록|더할 지침/);
+  // 정리: 기본(Gemini), 「끔」
+  await h.ask('organize', { chatId: 'chat1' });
+  await wait(() => h.calls.length >= 4);
+  req = h.calls[3]; sys = sysOf(req);
+  assert.equal(req.connection_id, 'gm');
+  assert.doesNotMatch(sys, /核心规则|VOICE GUIDE/);
+});
+
+test('종류별: 연결을 모두 비우면 본편 연결(quiet), 자동은 끔·켬은 붙음, 프리셋 권한 없어도 생성', async () => {
+  const h = fakeHost({ replies: ['[+1] 콜백: ㅇ', '[+1] 콜백: ㅇㅇ'] });
+  start(h.api); // api.presets 없음
+  await h.ask('state', { chatId: 'chat1', create: true });
+  await h.ask('saveSettings', { settings: { presetPicks: [{ presetId: 'pre1', blockId: 'b1', name: 'x', kinds: ['msg'] }] } });
+  const wait = async (n) => { for (let i = 0; i < 200 && h.calls.length < n; i++) await new Promise((x) => setTimeout(x, 5)); };
+  await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
+  await wait(1);
+  assert.equal(h.calls[0].type, 'quiet');
+  assert.equal(h.calls[0].connection_id, undefined);
+  assert.doesNotMatch(h.calls[0].messages[0].content, /核心规则|프리셋/);
+  await new Promise((x) => setTimeout(x, 30));
+  await h.ask('saveSettings', { settings: { kinds: { msg: { koGuide: 'on' } } } });
+  await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
+  await wait(2);
+  assert.match(h.calls[1].messages[0].content, /# 核心规则/);
+});
+
+test('주연/조연: 주연은 카드를 거의 그대로, 조연으로 바꾸면 말투·예시 중심으로 짧게', async () => {
+  const h = fakeHost({ replies: ['[+1] 콜백: 왔냐', '[+1] 콜백: 어'] });
+  const cb = { id: 'cb', name: '콜백', description: `${'긴 배경 설명. '.repeat(400)}\n말투: 반말, 무뚝뚝\n취미: 보드게임`, personality: '츤데레', mes_example: '<START>\n{{char}}: "늦었다 {{user}}. 판 식었어"' };
+  h.api.characters.get = async (id) => (id === 'cb' ? cb : null);
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  const wait = async (n) => { for (let i = 0; i < 200 && h.calls.length < n; i++) await new Promise((x) => setTimeout(x, 5)); };
+  await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
+  await wait(1);
+  const u1 = h.calls[0].messages.find((m) => m.role === 'user').content;
+  assert.match(u1, /### 콜백\n말투\(먼저 지킬 것/);
+  assert.match(u1, /"늦었다 하루\. 판 식었어"/);
+  assert.match(u1, /취미: 보드게임/); // 주연(기본 8,000자)은 뒤쪽까지
+  await new Promise((x) => setTimeout(x, 30));
+  const s = await h.ask('savePerson', { chatId: 'chat1', person: { id: 'c:cb', name: '콜백', role: 'npc' } });
+  assert.equal(s.people['c:cb'].tier, 'npc');
+  await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
+  await wait(2);
+  const u2 = h.calls[1].messages.find((m) => m.role === 'user').content;
+  assert.match(u2, /### 콜백 \(supporting\)\n말투\(먼저 지킬 것/);
+  assert.match(u2, /말투: 반말, 무뚝뚝/);
+  assert.doesNotMatch(u2, /취미: 보드게임/); // 조연(기본 1,500자)은 카드 나머지를 줄임
+  assert.ok(u2.length < u1.length - 1500, `${u1.length} → ${u2.length}`);
+  // 조연이어도 답장 줄은 읽힌다(이름 뒤 표시가 붙어도)
+  let ok = false;
+  for (let i = 0; i < 200 && !ok; i++) { ok = (await h.ask('state', { chatId: 'chat1' })).threads['dm:c:cb'].some((m) => m.text === '어'); if (!ok) await new Promise((x) => setTimeout(x, 5)); }
+  assert.ok(ok);
+});

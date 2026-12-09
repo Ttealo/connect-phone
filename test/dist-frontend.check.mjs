@@ -31,7 +31,11 @@ const api = {
   chat: { getMessages: async (id) => structuredClone(messages[id] || []) },
   characters: { get: async (id) => ({ cb: { id: 'cb', name: '콜백', description: 'GM', image_id: 'img1' } })[id] || null },
   personas: { get: async () => ({ id: 'p1', name: '하루' }), getActive: async () => ({ id: 'p1', name: '하루' }) },
-  connections: { list: async () => [{ id: 'k1', name: '보조', model: 'flash' }] },
+  connections: { list: async () => [{ id: 'k1', name: '보조', model: 'flash' }, { id: 'k2', name: 'DeepSeek V4.1 Flash', model: 'deepseek-v4.1-flash' }] },
+  presets: {
+    list: async () => ({ data: [{ id: 'pre1', name: '본편 프리셋' }] }),
+    get: async (id) => (id === 'pre1' ? { id: 'pre1', name: '본편 프리셋', prompt_order: [{ id: 'b1', name: '문체 블록', content: '자연스럽게' }, { id: 'mk', name: 'chatHistory', marker: true }] } : null),
+  },
   generate: { quiet: async () => ({ content: replies.shift() ?? '(답 없음)' }), raw: async () => ({ content: '(답 없음)' }) },
   registerInterceptor: () => () => {},
   registerMessageContentProcessor: () => {},
@@ -168,6 +172,16 @@ pn.value = '편의점 사장'; pn.dispatchEvent(new window.Event('input'));
 click('.cp-chip', '드물게');
 click('.cp-btn', '저장'); await wait(80);
 ok(/편의점 사장/.test(text()) && /조연 · 드물게/.test(text()), '사람: 조연 추가(활동 드물게)');
+// 사람: 카드 있는 인물을 조연으로(0.10.0) — 카드를 짧게 넣음
+click('.cp-link', '고치기'); await wait(20);
+ok([...root().querySelectorAll('.cp-role .cp-chip')].map((b) => b.textContent).join('|') === '자동(주연)|주연|조연' && root().querySelector('.cp-role .cp-chip.cp-on')?.textContent === '자동(주연)', '사람: 주연/조연 칩(자동)');
+[...root().querySelectorAll('.cp-role .cp-chip')].find((b) => b.textContent === '조연').dispatchEvent(new window.Event('click', { bubbles: true }));
+click('.cp-btn', '저장'); await wait(80);
+ok(files.get('user1|chats/chat1.json').people['c:cb'].role === 'npc' && /콜백[^]*조연 · 자주/.test(text()), '사람: 카드 인물을 조연으로 저장·표시');
+click('.cp-link', '고치기'); await wait(20);
+[...root().querySelectorAll('.cp-role .cp-chip')].find((b) => b.textContent.startsWith('자동')).dispatchEvent(new window.Event('click', { bubbles: true }));
+click('.cp-btn', '저장'); await wait(80);
+ok(files.get('user1|chats/chat1.json').people['c:cb'].role === '' && /주연 · 자주/.test(text()), '사람: 자동으로 되돌리기');
 // 설정: 선톡
 click('.cp-homebar button', '홈'); await wait(20);
 click('.cp-app', '설정'); await wait(20);
@@ -272,7 +286,7 @@ ok(/본편 기억\(폰 안 생성에 쓰는 세계·줄거리\)/.test(text()) &&
 click('.cp-chip', '20메시지'); await wait(60);
 ok([...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '20메시지'), '설정: 본편 기억 주기 바꾸기');
 // 서랍: 본편 기억·폰 흐름 칸
-ok(/본편 기억 — 폰 안 생성/.test(tabRoot.textContent) && /폰 흐름 \(0줄\)/.test(tabRoot.textContent) && tabRoot.querySelectorAll('textarea').length === 5, '서랍: 본편 기억·폰 흐름 고치기 칸');
+ok(/본편 기억 — 폰 안 생성/.test(tabRoot.textContent) && /폰 흐름 \(0줄\)/.test(tabRoot.textContent) && tabRoot.querySelectorAll('textarea:not([data-f])').length === 5, '서랍: 본편 기억·폰 흐름 고치기 칸');
 // 폰을 끄면(본편으로) 정리 전 소식을 한 번 정리
 asked.length = 0;
 actionClick(); await wait(60);
@@ -283,7 +297,7 @@ ok(!asked.includes('recap'), '폰 켜기: 정리 요청 없음');
 // 서랍: 지침 고쳐 쓰기·되돌리기
 await wait(60);
 const dsel = () => [...tabRoot.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'reply'));
-ok(dsel() && dsel().options.length === 13 && /You play the people inside a phone messenger/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 지침 목록·영문 기본값');
+ok(dsel() && dsel().options.length === 14 && /You play the people inside a phone messenger/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 지침 목록·영문 기본값');
 const dsel2 = dsel(); for (const o of dsel2.options) { if (o.selected) o.removeAttribute('selected'); if (o.value === 'flow') o.setAttribute('selected', ''); } dsel2.dispatchEvent(new window.Event('change'));
 await wait(30);
 let pta = [...tabRoot.querySelectorAll('textarea')].at(-1);
@@ -295,5 +309,37 @@ ok([...dsel().options].find((o) => o.value === 'flow').textContent.endsWith('✎
 [...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '기본값으로').dispatchEvent(new window.Event('click', { bubbles: true }));
 await wait(80);
 ok(!/✎/.test([...dsel().options].find((o) => o.value === 'flow').textContent) && /story flow/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 기본값으로 되돌리기');
+// 서랍: 종류별 설정(0.10.0)
+const kdet = () => [...tabRoot.querySelectorAll('details')];
+ok(kdet().length === 5 && kdet().map((d) => d.querySelector('summary').textContent.split(' — ')[0]).join('|') === '메신저|SNS|커뮤니티|웹|정리', '서랍: 종류 5개(메신저·SNS·커뮤니티·웹·정리)');
+ok(/본편 연결 \(기본\) · 한국어 자연화 꺼짐/.test(kdet()[0].querySelector('summary').textContent), '서랍: 연결 없으면 본편 연결·자동은 꺼짐');
+const kf = (kind, f) => tabRoot.querySelector(`[data-kind="${kind}"][data-f="${f}"]`);
+const pickOpt = (sel, v) => { for (const o of sel.options) { if (o.selected) o.removeAttribute('selected'); if (o.value === v) o.setAttribute('selected', ''); } sel.dispatchEvent(new window.Event('change')); };
+pickOpt(kf('msg', 'conn'), 'k2');
+pickOpt(kf('sns', 'conn'), 'k1');
+pickOpt(kf('web', 'ko'), 'on');
+kf('msg', 'extra').value = '메시지는 더 짧게'; kf('msg', 'extra').dispatchEvent(new window.Event('input'));
+const bud = [...tabRoot.querySelectorAll('label')].find((l) => l.textContent.startsWith('조연 카드 분량')).querySelector('input');
+bud.value = '1200'; bud.dispatchEvent(new window.Event('input'));
+[...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '설정 저장').dispatchEvent(new window.Event('click', { bubbles: true }));
+await wait(80);
+let st = files.get('user1|settings.json');
+ok(st.kinds.msg.connectionId === 'k2' && st.kinds.msg.extra === '메시지는 더 짧게' && st.kinds.sns.connectionId === 'k1' && st.kinds.web.koGuide === 'on' && st.kinds.comm.connectionId === '' && st.subBudget === 1200 && st.mainBudget === 8000, '서랍: 종류별 연결·지침·분량 저장');
+ok(/DeepSeek V4\.1 Flash · deepseek-v4\.1-flash · 한국어 자연화 켜짐/.test(kdet()[0].querySelector('summary').textContent) && /보조 · flash · 한국어 자연화 꺼짐/.test(kdet()[1].querySelector('summary').textContent) && /웹 — 본편 연결 \(기본\) · 한국어 자연화 켜짐/.test(kdet()[3].querySelector('summary').textContent), '서랍: 저장 뒤 종류별 실제 상태(자동=DeepSeek면 켜짐)');
+// 서랍: 본편 프리셋 블록 고르기
+[...tabRoot.querySelectorAll('button')].find((b) => b.textContent === '프리셋 목록 불러오기').dispatchEvent(new window.Event('click', { bubbles: true }));
+await wait(60);
+const psel = [...tabRoot.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'pre1'));
+pickOpt(psel, 'pre1'); await wait(60);
+const cbx = (kind) => tabRoot.querySelector(`input[data-block="b1"][data-kind="${kind}"]`);
+ok(cbx('msg') && !tabRoot.querySelector('input[data-block="mk"]') && tabRoot.querySelectorAll('.cp-pblocks input[type="checkbox"]').length === 5, '서랍: 프리셋 블록(표시자 빼고)·종류별 체크 5개');
+cbx('msg').checked = true; cbx('msg').dispatchEvent(new window.Event('change')); await wait(60);
+cbx('sns').checked = true; cbx('sns').dispatchEvent(new window.Event('change')); await wait(60);
+st = files.get('user1|settings.json');
+ok(st.presetPicks.length === 1 && st.presetPicks[0].kinds.join() === 'msg,sns' && st.kinds.msg.connectionId === 'k2' && /본편 프리셋 \/ 문체 블록 \(메신저·SNS\)/.test(tabRoot.textContent), '서랍: 블록 체크 저장(다른 설정 유지)');
+cbx('msg').checked = false; cbx('msg').dispatchEvent(new window.Event('change')); await wait(60);
+ok(files.get('user1|settings.json').presetPicks[0].kinds.join() === 'sns' && cbx('sns').hasAttribute('checked') && !cbx('msg').hasAttribute('checked'), '서랍: 블록 체크 빼기');
+// 지침 목록: 종류 표시와 말투 지침
+ok([...dsel().options].find((o) => o.value === 'reply').textContent.startsWith('[메신저] ') && [...dsel().options].find((o) => o.value === 'story').textContent.startsWith('[정리] ') && [...dsel().options].some((o) => o.value === 'voice'), '서랍: 지침 목록에 종류·말투 지침');
 teardown?.();
 console.log(`화면 점검 ${n}개 통과`);

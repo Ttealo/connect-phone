@@ -314,8 +314,10 @@ export function cleanPerson(p = {}) {
     color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : colorOf(name),
     characterId: str(p.characterId, 80),
     note: str(p.note, 400),
-    // 주연 = 채팅 캐릭터(c:), 나머지는 조연·NPC
-    tier: String(p.id || '').startsWith('c:') ? 'main' : 'npc',
+    // 주연/조연: 사용자가 정한 것(role)이 먼저, 없으면 카드 있는 사람(c:) = 주연, 나머지 = 조연·NPC.
+    // 조연은 폰 프롬프트에 카드를 짧게 넣는다(말투·예시는 두고 나머지를 줄임).
+    role: ['main', 'npc'].includes(p.role) ? p.role : '',
+    tier: ['main', 'npc'].includes(p.role) ? p.role : String(p.id || '').startsWith('c:') ? 'main' : 'npc',
     // 활동량: 0 안 함 · 1 드물게 · 2 가끔 · 3 자주 (SNS 글·선톡에 쓰임)
     activity: clampInt(p.activity, 0, 3, String(p.id || '').startsWith('c:') ? 3 : 2),
     sns: p.sns !== false,
@@ -655,6 +657,13 @@ Output only these two parts, nothing else:
 - Each phone conversation is known only to those in it. Anyone absent doesn't know its content.
 - A promise made on the phone is only a promise, not something already carried out.
 - Phone messages written in the block (DM, SMS, channel) are short like a real messenger (one or two sentences).`,
+  voice: `VOICE GUIDE — every person stays themselves
+- Voice is sacred: each person keeps the speech level (반말/존댓말), the way they address the owner and each other, tone and manner from their card (말투 first) in every line. Never drift into a generic polite voice, and never let one person's tone leak into another's.
+- Texting habits come from the person too: emoji or none, ㅋㅋ/ㅎㅎ or none, punctuation, line breaks, typos, how long they write. Two people should not text the same way.
+- A catchphrase or signature habit is seasoning, not a must: use it only when it fits, not in every message. Never reuse a sentence, joke, opening or line shape that already appears in the log or feed above; vary rhythm and topic.
+- React concretely to what was just said or posted, and bring something only this person would say (their interests, worries, way of teasing or caring).
+- Relationship pace: people treat the owner and each other as their card and the current relationship say. No sudden intimacy; hidden things are hinted at, not told.
+- People marked "(supporting)" are lighter: short, true to their voice and note, never taking the spotlight from the main people.`,
 };
 // 서랍에 보일 이름과 자리 설명
 export const PROMPT_INFO = {
@@ -671,6 +680,7 @@ export const PROMPT_INFO = {
   flow: { label: '폰 흐름 정리(SNS·커뮤니티·웹·뉴스 줄거리)', vars: { owner: '폰 주인' } },
   story: { label: '본편 기억 정리(세계·줄거리)', vars: { owner: '주인공(페르소나)' } },
   inject: { label: '본편에 넣는 규칙', vars: {} },
+  voice: { label: '인물 말투 지침(메신저·SNS·커뮤니티에 붙음)', vars: {} },
 };
 export function fillPrompt(key, vars = {}, over = null) {
   const t = over && typeof over[key] === 'string' && over[key].trim() ? over[key] : PROMPTS[key];
@@ -686,6 +696,139 @@ export const cleanPrompts = (x) => {
   const r = x && typeof x === 'object' ? x : {};
   return Object.fromEntries(Object.keys(PROMPTS).filter((k) => typeof r[k] === 'string' && r[k].trim() && r[k].replace(/\r\n/g, '\n').trim() !== PROMPTS[k].trim()).map((k) => [k, r[k].replace(/\r\n/g, '\n').slice(0, 12000)]));
 };
+
+// ══════════ 종류별 설정(0.10.0): 연결·더할 지침·한국어 자연화·본편 프리셋 블록 ══════════
+// 앱 화면 종류 → 그 종류에서 모델을 부르는 지침 키. voice = 인물 말투 지침(PROMPTS.voice)을 붙일지
+export const KINDS = {
+  msg: { label: '메신저', keys: ['reply', 'proactive'], voice: true },
+  sns: { label: 'SNS', keys: ['feed', 'snsReact'], voice: true },
+  comm: { label: '커뮤니티', keys: ['board', 'commReact'], voice: true },
+  web: { label: '웹', keys: ['search', 'page', 'news'], voice: false },
+  memo: { label: '정리', keys: ['organize', 'flow', 'story'], voice: false },
+};
+export const KIND_IDS = Object.keys(KINDS);
+export const kindOf = (promptKey) => KIND_IDS.find((k) => KINDS[k].keys.includes(promptKey)) || '';
+export const KO_MODES = ['auto', 'on', 'off'];
+export function cleanKindCfg(c = {}) {
+  const r = c && typeof c === 'object' ? c : {};
+  return { connectionId: str(r.connectionId, 80), koGuide: KO_MODES.includes(r.koGuide) ? r.koGuide : 'auto', extra: str(r.extra, 6000).replace(/\r\n/g, '\n') };
+}
+export const cleanKinds = (x) => { const r = x && typeof x === 'object' ? x : {}; return Object.fromEntries(KIND_IDS.map((k) => [k, cleanKindCfg(r[k])])); };
+// 한국어 자연화 지침(투게더 GUIDES.korean과 같은 글, 사용자가 준 核心规则)
+export const GUIDES = {
+  korean: `# 核心规则
+- 韓語自然化: 번역투 금지. 실제 한국어 화자의 어순·조사·말끝 사용.
+- 助詞精密: 은/는=화제·대비, 이/가=초점·새 정보, 을/를=목적어, 에/에서=위치/행위장소 구분, 의 남발 금지.
+- 主語省略: 맥락상 뻔한 "나는/그는/그녀는/그의/그것은" 반복 삭제.
+- 直譯禁止: "그것은 ~이었다", "그는 그의…", "~라고 느꼈다" 같은 직역·설명체 금지.
+- 對話自然: 대사는 관계·나이·성격에 맞는 실제 한국어 말투. 말끝, 침묵, 끊김, 회피, 농담으로 뉘앙스 표현.
+- 重複回避: 같은 단어·행동·감정·문장 구조 반복 금지. 비슷한 감정은 행동, 시선, 거리감, 사물 초점으로 변주.
+- 設定變奏: 프롬프트 문구를 복사하지 말고 설정을 재료로 삼아 장면마다 새롭게 창작.
+- 固有名直用禁止: 기존 고유명사를 AI 생성 요소의 이름으로 그대로 재사용하지 않음.
+- 文脈整合: 능동 전개와 변주는 직전 장면, 누적 맥락, 관계 단계, 세계관 규칙 안에서만 수행.`,
+};
+// 중국 쪽 모델(연결 이름·모델명) — 한국어 자연화 「자동」일 때 켠다
+export const CN_MODEL_RE = /deepseek|qwen|qwq|glm|zhipu|chatglm|kimi|moonshot|minimax|abab|baichuan|doubao|hunyuan|ernie|wenxin|yi-|01-ai|stepfun|step-\d|internlm|spark/i;
+export const isCnModel = (cn) => !!cn && CN_MODEL_RE.test(`${cn.model || ''} ${cn.name || ''} ${cn.provider || ''}`);
+// 본편 프리셋에서 고른 블록: { presetId, blockId, name, presetName, kinds: ['msg', …] }
+export function cleanPresetPick(p = {}) {
+  const kinds = (Array.isArray(p?.kinds) ? p.kinds : []).filter((k, i, a) => KINDS[k] && a.indexOf(k) === i);
+  return { presetId: str(p?.presetId, 80), blockId: str(p?.blockId, 80), name: str(p?.name, 80), presetName: str(p?.presetName, 80), kinds };
+}
+export const cleanPresetPicks = (a) => (Array.isArray(a) ? a : []).map(cleanPresetPick).filter((p) => p.presetId && p.blockId && p.kinds.length).slice(0, 40);
+// 넣을 수 있는 블록: 내용 있는 글 블록(표시자 제외)
+export const usableBlock = (b) => !!b && typeof b.content === 'string' && !!b.content.trim() && !b.marker;
+// 고른 블록들의 글. blocks = Map(`${presetId}:${blockId}` → 블록). {{user}} = 폰 주인, {{char}} = 이 호출의 인물들, 나머지 매크로는 지운다.
+export function presetText(picks, blocks, kind, { owner = '', names = '' } = {}) {
+  const out = [];
+  for (const p of picks || []) {
+    if (!p.kinds?.includes(kind)) continue;
+    const b = blocks.get(`${p.presetId}:${p.blockId}`);
+    if (!usableBlock(b)) continue;
+    const t = b.content.replace(/\{\{user\}\}/gi, owner || '폰 주인').replace(/\{\{char\}\}/gi, names || '폰 속 사람들').replace(/\{\{[^{}]*\}\}/g, '').trim();
+    if (t) out.push(`## ${p.name || b.name || '블록'}\n${t}`);
+  }
+  return out.length ? `[Guidance picked from the main-story preset — if it conflicts with the output format above, the format above wins]\n${out.join('\n\n')}` : '';
+}
+// system 끝에 붙일 글: 말투 지침(메신저·SNS·커뮤니티) → 고른 프리셋 블록 → 종류별 더할 지침 → 한국어 자연화
+export function systemExtras({ kind, prompts, preset = '', extra = '', korean = false } = {}) {
+  return [
+    KINDS[kind]?.voice ? fillPrompt('voice', {}, prompts) : '',
+    preset,
+    extra && extra.trim() ? `[Extra guidance for ${KINDS[kind]?.label || kind}]\n${extra.trim()}` : '',
+    korean ? GUIDES.korean : '',
+  ].filter(Boolean);
+}
+export function addSystem(messages, extras) {
+  if (!extras?.length) return messages;
+  const out = messages.map((m) => ({ ...m }));
+  const i = out.findIndex((m) => m.role === 'system');
+  if (i < 0) out.unshift({ role: 'system', content: extras.join('\n\n') });
+  else out[i].content = [out[i].content, ...extras].join('\n\n');
+  return out;
+}
+
+// ══════════ 인물 카드 → 폰 프롬프트 묶음(0.10.0, 투게더 castCard 방식) ══════════
+// 앞에서 자르지 않는다. 말투 줄과 예시 대사를 먼저, 그다음 카드 나머지, 카드 지침(PHI). 분량을 넘으면 「카드 나머지」만 줄인다.
+// 주연은 큰 분량(거의 그대로), 조연은 작은 분량(말투·예시는 두고 나머지를 줄임).
+const VOICE_KEY = /^\s*[-*•]?\s*(speech|voice|tone|catchphrases?|never_say|instead|address|말투|어투|말버릇|입버릇|호칭|대사)\s*[=:：]/i;
+const stripCm = (t) => String(t || '').replace(/<!--[\s\S]*?-->/g, '').trim();
+export const fillNames = (t, char, user) => String(t || '').replace(/\{\{char\}\}/gi, char || '그').replace(/\{\{user\}\}/gi, user || '상대');
+const indentOf = (l) => l.match(/^\s*/)[0].length;
+export function splitVoice(text) {
+  const voice = [], rest = [];
+  let on = false, base = 0;
+  for (const l of String(text || '').split(/\r?\n/)) {
+    if (VOICE_KEY.test(l)) { voice.push(l.trim()); on = true; base = indentOf(l); continue; }
+    if (on && l.trim() && indentOf(l) > base) { voice.push(`  ${l.trim()}`); continue; }
+    on = false;
+    rest.push(l);
+  }
+  return { voice, rest: rest.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
+}
+// 예시 대화(mes_example)에서 {{char}}의 따옴표 대사만. <START> 묶음마다 하나씩 먼저 고른다.
+export function exampleLines(mes, char, user, n = 4) {
+  const blocks = String(mes || '').split(/<START>/i).map((b) => {
+    const q = [];
+    let mine = false;
+    for (const l of b.split(/\r?\n/)) {
+      const m = /^\s*\{\{(char|user)\}\}\s*:/i.exec(l);
+      if (m) mine = m[1].toLowerCase() === 'char';
+      if (!mine) continue;
+      for (const x of l.matchAll(/["“]([^"”]{4,300})["”]/g)) q.push(cut(fillNames(x[1], char, user), 140));
+    }
+    return q;
+  }).filter((q) => q.length);
+  const out = [];
+  for (let i = 0; out.length < n && blocks.some((q) => q[i]); i++) for (const q of blocks) if (q[i] && out.length < n) out.push(q[i]);
+  return out;
+}
+export function castCard(c, { name = '', user = '', budget = 8000, examples = 4 } = {}) {
+  if (!c) return '';
+  const nm = name || c.name || '';
+  const body = fillNames([stripCm(c.description), stripCm(c.personality)].filter(Boolean).join('\n'), nm, user);
+  const { voice, rest } = splitVoice(body);
+  const ex = exampleLines(c.mes_example, nm, user, examples);
+  const phi = cut(fillNames(stripCm(c.post_history_instructions), nm, user).replace(/\s*\n\s*/g, ' / '), 900);
+  const head = [
+    voice.length ? `말투(먼저 지킬 것 — 결을 지키되 문구·말버릇을 매번 되풀이하지는 않는다):\n${voice.join('\n')}` : '',
+    ex.length ? `말투 예시(베끼지 말고 결만):\n${ex.map((x) => `- "${x}"`).join('\n')}` : '',
+  ].filter(Boolean).join('\n');
+  const tail = phi ? `지킬 것: ${phi}` : '';
+  const room = Math.max(300, budget - head.length - tail.length);
+  const r = rest.length > room ? `${rest.slice(0, room)}…` : rest;
+  return [head, r ? (head ? `카드:\n${r}` : r) : '', tail].filter(Boolean).join('\n\n');
+}
+// 폰 프롬프트의 한 사람: { name, text }. 조연은 이름에 (supporting)을 달아 가볍게 쓰게 한다.
+export function personCard(p, card, { owner = '', mainBudget = 8000, subBudget = 1500, empty = '(정보 없음 — 이름과 흐름에 맞게)' } = {}) {
+  const sub = p.tier !== 'main';
+  const text = [
+    p.nick && p.nick !== p.name ? `닉네임: ${p.nick}` : '',
+    card ? castCard(card, { name: p.name, user: owner, budget: sub ? subBudget : mainBudget, examples: sub ? 2 : 4 }) : '',
+    p.note ? `메모: ${p.note}` : '',
+  ].filter(Boolean).join('\n');
+  return { name: sub ? `${p.name} (supporting)` : p.name, text: text || empty };
+}
 const ownerOf = (phone, personaName) => { const n = personaName || phone.me.name; return phone.me.nick && phone.me.nick !== n ? `${phone.me.nick} (${n})` : n || phone.me.nick; };
 const nowLine = (clock, place = false) => `[Now] ${clock.known ? fmtLabel(clock.min) : 'time not set'}${place && clock.place ? ` · owner's location: ${clock.place}` : ''}`;
 const cardsBlock = (cards, label = 'People') => (cards?.length ? `[${label}]\n${cards.map((c) => `### ${c.name}\n${c.text}`).join('\n\n')}` : '');

@@ -19,7 +19,8 @@ const api = {
   chat: { getMessages: async (id) => structuredClone(messages[id] || []), updateMessage: async (id, mid, patch) => { const m = messages[id].find((x) => x.id === mid); if (m && typeof patch.content === 'string') m.content = patch.content; } },
   characters: { get: async (id) => ({ cb: { id: 'cb', name: '콜백', description: 'GM' } })[id] || null },
   personas: { get: async () => ({ id: 'p1', name: '하루' }), getActive: async () => ({ id: 'p1', name: '하루' }) },
-  connections: { list: async () => [] },
+  connections: { list: async () => [{ id: 'k1', name: '[SNS·휴대폰·구독] DeepSeek V4.1 Flash', model: 'deepseek-v4.1-flash' }, { id: 'k2', name: 'Claude', model: 'claude-sonnet-5-5' }] },
+  presets: { list: async () => ({ data: [{ id: 'pre1', name: '본편 프리셋(미리보기)' }] }), get: async (id) => (id === 'pre1' ? { id: 'pre1', name: '본편 프리셋(미리보기)', prompt_order: [{ id: 'b1', name: '문체 블록', content: '{{user}}와 {{char}}의 대화는 자연스럽게.' }, { id: 'b2', name: '금지 사항', content: '설명조 금지.' }, { id: 'mk', name: 'chatHistory', marker: true }] } : null) },
   world_books: { getActivated: async () => [{ id: 'w1', comment: '세계관' }], entries: { get: async () => ({ content: '2026년 서울. 인디 게임 붐. 디스코드 같은 메신저로 TRPG를 한다.' }) } },
   generate: { quiet: async (req) => { const sys = req.messages[0].content; await new Promise((r) => setTimeout(r, 600));
     if (/fill the SNS feed/.test(sys)) return { content: '[글 -40] 콜백: 마감 3개 끝냈다 오늘은 판 안 연다\n#살려줘 #개발자\n[사진] 모니터 세 대에 켜진 코드 화면과 식은 커피\n[좋아요] 23\n[댓글] 망고: 거짓말 ㅋㅋ 이따 열 거잖아\n[글 -12] 동네빵집: 오늘 마지막 소금빵 4개 남았어요 🥐\n[사진] 진열대 위 소금빵\n[좋아요] 41' };
