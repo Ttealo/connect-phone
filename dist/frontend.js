@@ -314,6 +314,7 @@ export function cleanPerson(p = {}) {
     color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : colorOf(name),
     characterId: str(p.characterId, 80),
     note: str(p.note, 400),
+    rare: str(p.rare, 200), // 아껴 쓸 말버릇(0.10.3)
     // 주연/조연: 사용자가 정한 것(role)이 먼저, 없으면 카드 있는 사람(c:) = 주연, 나머지 = 조연·NPC.
     // 조연은 폰 프롬프트에 카드를 짧게 넣는다(말투·예시는 두고 나머지를 줄임).
     role: ['main', 'npc'].includes(p.role) ? p.role : '',
@@ -799,9 +800,26 @@ export function exampleLines(mes, char, user, n = 4) {
     }
     return q;
   }).filter((q) => q.length);
+  // 같은 첫머리(말버릇)는 한 번만 — 말버릇만 잔뜩 든 예시가 그 말버릇을 부추기지 않게(0.10.3)
   const out = [];
-  for (let i = 0; out.length < n && blocks.some((q) => q[i]); i++) for (const q of blocks) if (q[i] && out.length < n) out.push(q[i]);
+  const heads = new Set();
+  const headOf = (x) => x.replace(/\s+/g, '').slice(0, 8);
+  for (let i = 0; out.length < n && blocks.some((q) => q[i]); i++) for (const q of blocks) if (q[i] && out.length < n && !heads.has(headOf(q[i]))) { heads.add(headOf(q[i])); out.push(q[i]); }
   return out;
+}
+// 최근에 너무 자주 쓴 말버릇(0.10.3): 그 사람의 최근 글에서 2번 이상 나온 [괄호 말] · 같은 첫머리.
+// 투게더의 「말버릇 주의」와 같은 뜻 — 이번엔 쓰지 말고 다른 식으로 말하게 한다.
+export function overusedOf(texts, { min = 2 } = {}) {
+  const list = (texts || []).map((t) => String(t || '').trim()).filter(Boolean).slice(-15);
+  const count = new Map();
+  for (const t of list) {
+    const seen = new Set();
+    for (const m of t.matchAll(/\[([^\]\n]{2,24})\]/g)) if (!/^(사진|짤|\+?\d)/.test(m[1].trim())) seen.add(`[${m[1].trim()}]`);
+    const head = t.replace(/^["“]/, '').slice(0, 10).trim();
+    if (head.length >= 5) seen.add(`${head}…`);
+    for (const k of seen) count.set(k, (count.get(k) || 0) + 1);
+  }
+  return [...count].filter(([, n]) => n >= min).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => ({ phrase: k, n }));
 }
 export function castCard(c, { name = '', user = '', budget = 8000, examples = 4 } = {}) {
   if (!c) return '';
@@ -820,12 +838,14 @@ export function castCard(c, { name = '', user = '', budget = 8000, examples = 4 
   return [head, r ? (head ? `카드:\n${r}` : r) : '', tail].filter(Boolean).join('\n\n');
 }
 // 폰 프롬프트의 한 사람: { name, text }. 조연은 이름에 (supporting)을 달아 가볍게 쓰게 한다.
-export function personCard(p, card, { owner = '', mainBudget = 8000, subBudget = 1500, empty = '(정보 없음 — 이름과 흐름에 맞게)' } = {}) {
+export function personCard(p, card, { owner = '', mainBudget = 8000, subBudget = 1500, empty = '(정보 없음 — 이름과 흐름에 맞게)', overused = [] } = {}) {
   const sub = p.tier !== 'main';
   const text = [
     p.nick && p.nick !== p.name ? `닉네임: ${p.nick}` : '',
     card ? castCard(card, { name: p.name, user: owner, budget: sub ? subBudget : mainBudget, examples: sub ? 2 : 4 }) : '',
     p.note ? `메모: ${p.note}` : '',
+    p.rare ? `아껴 쓸 말버릇(카드에 있어도 폰에서는 열 번에 한 번 이하, 정말 드립 칠 때만): ${p.rare}` : '',
+    overused.length ? `말버릇 주의 — 최근 폰에서 너무 자주 씀, 이번엔 쓰지 말고 다른 식으로: ${overused.map((x) => `「${x.phrase}」(${x.n}번)`).join(', ')}` : '',
   ].filter(Boolean).join('\n');
   return { name: sub ? `${p.name} (supporting)` : p.name, text: text || empty };
 }
@@ -1990,6 +2010,10 @@ const CSS = `
 .cp-chip.cp-justsaved,.cp-sw.cp-justsaved,.cp-btn.cp-justsaved{outline:2px solid #3ba55c;outline-offset:2px;animation:cp-pulse 1s ease-out 3}
 @keyframes cp-pulse{0%{outline-color:#3ba55c}50%{outline-color:#3ba55c00}100%{outline-color:#3ba55c}}
 .cp-dlast{font-size:11.5px;color:#3ba55c;font-weight:600}
+.cp-res{font-size:12px;line-height:1.5;padding:7px 10px;border-radius:8px;background:#3ba55c22;border:1px solid #3ba55c66;white-space:pre-line}
+.cp-res.cp-busy{background:#5865f222;border-color:#5865f266}
+.cp-res.cp-bad{background:#ed424522;border-color:#ed424566}
+.cp-res.cp-none{background:#949ba422;border-color:#949ba466}
 .cp-drawer h4{margin:6px 0 0;font-size:13px}
 .cp-drawer pre{white-space:pre-wrap;font-size:11px;background:var(--lumiverse-fill-subtle,#0002);padding:8px;border-radius:6px;max-height:360px;overflow:auto}
 .cp-drawer label{display:flex;flex-direction:column;gap:3px;font-size:12px}
@@ -2139,10 +2163,41 @@ export function setup(ctx) {
   };
   const noteTap = (e) => {
     const t = e.target?.closest?.('.cp-chip, .cp-sw, .cp-btn, input[type="color"]');
-    if (!t) { lastTap = null; return; }
+    if (!t || t.matches('.cp-act')) { lastTap = null; return; }
     const group = t.closest('.cp-chips, .cp-sws');
     lastTap = { msg: tapMsg(t), head: group ? headOf(group) : '', name: (t.title || t.textContent || '').trim(), kind: group ? 'chip' : t.matches('.cp-btn') ? 'btn' : 'other', at: Date.now() };
   };
+  // 동작 버튼(모델을 부르는 것): 저장이 아니라 「무엇을 했고 결과가 어떤지」를 버튼 아래에 남긴다
+  S.actRes = {};
+  const actionBtn = (key, label, busyText, run) => {
+    const st = S.actRes[key];
+    const busy = st?.kind === 'busy';
+    const btn = el('button', { class: 'cp-btn cp-sec cp-act', type: 'button', text: busy ? busyText : label, disabled: busy, onclick: async () => {
+      S.actRes[key] = { kind: 'busy', text: `${busyText} 끝나면 결과가 여기 남아요.` };
+      keepScroll = true; render();
+      try { S.actRes[key] = await run(); } catch (e) { S.actRes[key] = { kind: 'bad', text: `실패 — ${e.message}` }; }
+      S.actRes[key].at = new Date().toTimeString().slice(0, 5);
+      keepScroll = true; render(); drawer.render();
+    } });
+    return el('div', { class: 'cp-col', style: 'gap:6px' }, [btn, st ? el('div', { class: `cp-res cp-${st.kind}`, text: `${st.text}${st.at ? `  (${st.at})` : ''}` }) : null]);
+  };
+  const nudgeRes = (r) => {
+    const x = r.result || {};
+    if (x.sent?.length) return { kind: 'ok', text: `📩 먼저 연락이 왔어요(메신저·알림에서 확인):\n${x.sent.map((m) => `· ${m.who} → ${m.where}: "${m.text}"`).join('\n')}` };
+    if (x.noOne) return { kind: 'none', text: '연락할 수 있는 사람이 없어요. 사람 앱에서 활동량이 모두 「안 함」인지 보세요(모델 호출 없음).' };
+    return { kind: 'none', text: `모델이 살펴봤는데 지금은 아무도 먼저 연락하지 않기로 했어요(후보 ${x.asked || 0}명). 지금 장면에 같이 있거나, 연락할 이유가 없다고 본 거예요. 이야기 시간이 흐른 뒤 다시 해 보세요.` };
+  };
+  const storyRes = (r) => {
+    const x = r.result || {};
+    if (x.none) return { kind: 'none', text: '이미 최신이에요. 마지막 정리 뒤 새 본편 메시지가 없어서 아무것도 하지 않았어요(모델 호출 없음).' };
+    return { kind: 'ok', text: `정리했어요: 본편 메시지 ${x.from}개를 읽어 줄거리 ${x.plot}줄 · 세계 ${x.world}줄로. 이제 답장·SNS·선톡이 이걸 참고해요. 내용은 서랍 탭 「본편 기억」에서 보고 고칠 수 있어요.` };
+  };
+  const flowRes = (r) => {
+    const x = r.result || {};
+    if (x.none) return { kind: 'none', text: '정리할 새 소식이 없어요(모델 호출 없음).' };
+    return { kind: 'ok', text: `정리했어요: 새 소식 ${x.from}개 → 폰 흐름 ${x.lines}줄. 다음 본편 응답에 들어가요. 내용은 서랍 탭 「폰 흐름」에서 볼 수 있어요.` };
+  };
+  const runAct = (type, fmt) => async () => { const r = await ask(type, { chatId: S.chatId, wait: true }, 180000); if (r.state) S.d = r.state; return fmt(r); };
   // 저장된 자리 표시: 그 화면에 있는 동안 제목 옆에 「✓ 저장됨」이 남고, 누른 칩·버튼은 잠깐 테두리가 깜빡인다
   const markSaved = () => {
     const m = S.saved;
@@ -2884,14 +2939,16 @@ export function setup(ctx) {
         cfgChips([[30, '30분'], [60, '1시간'], [180, '3시간'], [360, '6시간']], S.d.cfg.dmGap, 'dmGap'),
       ]) : null,
       el('div', { class: 'cp-mut', text: '본편 응답이 끝나거나 시간을 굴렸을 때, 그만큼 시간이 흘렀으면 누가 먼저 연락할지 모델이 정해요(모델 1회). 활동량 "안 함"인 사람은 연락하지 않고, 본편 장면에 같이 있는 사람도 연락하지 않아요.' }),
-      el('button', { class: 'cp-btn cp-sec', type: 'button', text: '지금 누가 연락할지 보기', onclick: () => act(async () => { await ask('nudge', { chatId: S.chatId }); }) }),
+      el('div', { class: 'cp-mut', text: '↓ 아래 버튼은 선톡을 지금 한 번 시험해요(모델 1회, 10~20초). 연락이 오면 그 사람의 DM·문자가 메신저에 들어오고, 아무도 안 보낼 수도 있어요. 결과는 버튼 아래에 남아요. 설정은 바뀌지 않아요.' }),
+      actionBtn('nudge', '지금 누가 연락할지 보기', '살펴보는 중…', runAct('nudge', nudgeRes)),
       el('b', { text: '본편 기억(폰 안 생성에 쓰는 세계·줄거리)', style: 'margin-top:10px' }),
       cfgChips([[0, '끄기'], [6, '6메시지'], [10, '10메시지'], [20, '20메시지']], S.d.cfg.storyEvery, 'storyEvery'),
       el('div', { class: 'cp-mut', text: `본편 메시지가 이만큼 쌓이면 켜진 로어북과 줄거리를 짧게 다시 정리해요(모델 1회). SNS·답장·선톡 생성이 이걸 참고해요. ${S.d.story?.at ? `줄거리 ${S.d.story.plot.length}줄 · 세계 ${S.d.story.world.length}줄 · 그 뒤 본편 ${S.d.story.behind}개` : '아직 정리 전'}` }),
-      el('button', { class: 'cp-btn cp-sec', type: 'button', text: '본편 기억 지금 정리', onclick: () => act(async () => { await ask('storyRefresh', { chatId: S.chatId }); }) }),
+      el('div', { class: 'cp-mut', text: '↓ 아래 버튼은 그 정리를 지금 바로 해요(모델 1회). 본편 채팅은 바뀌지 않고, 폰 안 모델이 참고할 요약만 새로 만들어요. 마지막 정리 뒤 새 본편이 없으면 아무것도 안 해요.' }),
+      actionBtn('story', '본편 기억 지금 정리', '정리하는 중…', runAct('storyRefresh', storyRes)),
       el('b', { text: '폰 흐름(본편에 들어가는 줄거리)', style: 'margin-top:10px' }),
       el('div', { class: 'cp-mut', text: `DM·문자는 원문 그대로 본편에 들어가고, SNS·커뮤니티·웹·뉴스는 "누가 무슨 말을 했고 어떻게 반응했다"로 줄여서 들어가요. 폰을 닫고 본편으로 갈 때 한 번, 정리 안 된 소식이 10개를 넘으면 저절로 정리해요(모델 1회). 지금 정리 전 ${S.d.flow?.pending || 0}개.` }),
-      el('button', { class: 'cp-btn cp-sec', type: 'button', text: '폰 흐름 지금 정리', onclick: () => act(async () => { await ask('recap', { chatId: S.chatId }); }) }),
+      actionBtn('flow', '폰 흐름 지금 정리', '정리하는 중…', runAct('recap', flowRes)),
       el('b', { text: '본편 화면에 폰 기록', style: 'margin-top:10px' }),
       cfgChips([[false, '끄기'], [true, '켜기']], S.d.cfg.chatLog, 'chatLog'),
       S.d.cfg.chatLog ? el('div', { class: 'cp-chips' }, [['msg', '메시지'], ['sns', 'SNS'], ['comm', '커뮤니티'], ['web', '웹·뉴스'], ['clock', '시간']].map(([k, name]) => {
@@ -3222,13 +3279,15 @@ export function setup(ctx) {
         el('label', { class: 'cp-f' }, ['메모(성격·관계·말투)', area('note', '예: 같은 서버 플레이어. 고양이 집사, ㅋㅋ 많이 씀, 콜백을 놀림')]),
         el('label', { class: 'cp-f' }, ['활동량 — SNS 글·선톡이 얼마나 잦은지', actBox]),
         el('label', { class: 'cp-f' }, ['주연/조연 — 주연은 카드를 거의 그대로, 조연은 말투·예시 중심으로 짧게 넣어요', roleBox]),
+        el('label', { class: 'cp-f' }, ['아껴 쓸 말버릇 — 카드에 있어도 폰에서는 열 번에 한 번 이하로만', inp('rare', '예: [시스템 메시지], 판정 드립')]),
+        el('div', { class: 'cp-mut', text: '여기 적은 말버릇은 「정말 드립 칠 때만」 쓰게 해요. 적지 않아도 최근 폰에서 같은 말버릇·첫머리를 2번 넘게 쓰면 다음 생성 때 「이번엔 다른 식으로」라고 저절로 알려요.' }),
         el('label', { class: 'cp-row', style: 'font-size:13px' }, [snsBox, 'SNS 계정 있음']),
         el('label', { class: 'cp-f' }, ['SNS 핸들(@ 없이)', inp('handle', 'mango_cat')]),
         el('label', { class: 'cp-f' }, ['SNS 소개', area('bio', '프로필에 보이는 한 줄', 2)]),
         imgField(e, e.nick || e.name || '?', S.d.people[e.id]?.color, charAv(S.d.people[e.id])),
         bannerField(e),
         el('div', { class: 'cp-row' }, [
-          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note, activity: e.activity, role: e.role || '', sns: e.sns !== false, handle: e.handle, bio: e.bio, avatar: e.avatar || '', banner: e.banner || '' } }); S.edit = null; return r; }) }),
+          el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => act(async () => { const r = await ask('savePerson', { chatId: S.chatId, person: { id: e.id, name: e.name, nick: e.nick, note: e.note, activity: e.activity, role: e.role || '', rare: e.rare || '', sns: e.sns !== false, handle: e.handle, bio: e.bio, avatar: e.avatar || '', banner: e.banner || '' } }); S.edit = null; return r; }) }),
           el('button', { class: 'cp-btn cp-sec', type: 'button', text: '취소', onclick: () => { S.edit = null; render(); } }),
           e.id && !main && !e.id.startsWith('x:') ? el('button', { class: 'cp-btn cp-danger', type: 'button', text: '삭제', onclick: async () => { if (await confirmBox(`「${e.name}」을(를) 지울까요? 주고받은 메시지는 남아요.`)) act(async () => { const r = await ask('deletePerson', { chatId: S.chatId, personId: e.id }); S.edit = null; return r; }); } }) : null,
         ]),
@@ -3246,7 +3305,7 @@ export function setup(ctx) {
           p.note ? el('div', { class: 'cp-sub', text: p.note }) : null,
         ]),
         el('button', { class: 'cp-link', type: 'button', text: 'DM', onclick: () => openThread(threadKey.dm(id)) }),
-        el('button', { class: 'cp-link', type: 'button', text: p.auto ? '조연으로' : '고치기', onclick: () => { S.edit = { kind: 'person', id, name: p.name, nick: p.nick, note: p.note, activity: p.activity ?? 2, role: p.role || '', sns: p.sns !== false, handle: p.handle, bio: p.bio, avatar: p.avatar || '', banner: p.banner || '' }; render(); } }),
+        el('button', { class: 'cp-link', type: 'button', text: p.auto ? '조연으로' : '고치기', onclick: () => { S.edit = { kind: 'person', id, name: p.name, nick: p.nick, note: p.note, activity: p.activity ?? 2, role: p.role || '', rare: p.rare || '', sns: p.sns !== false, handle: p.handle, bio: p.bio, avatar: p.avatar || '', banner: p.banner || '' }; render(); } }),
       ]);
       const groups = [['주연 — 채팅 캐릭터', (id, p) => id.startsWith('c:')], ['조연·NPC', (id, p) => !id.startsWith('c:') && !p.auto], ['본편에서 나온 사람', (id, p) => p.auto]];
       for (const [label, pred] of groups) {
@@ -3316,13 +3375,13 @@ export function setup(ctx) {
         const pTa = el('textarea', { rows: 7, placeholder: '줄거리(한 줄에 하나)', value: D.plotText ?? lines(st.plot), oninput: (e) => { D.plotText = e.target.value; } });
         box.append(el('label', {}, ['세계', wTa]), el('label', {}, ['줄거리', pTa]), el('div', { class: 'cp-row' }, [
           el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveDigest', { chatId: S.chatId, world: wTa.value, plot: pTa.value }); D.worldText = D.plotText = null; }, '본편 기억 저장') }),
-          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('story') ? '정리 중…' : '지금 정리', disabled: D.busy || jobOn('story'), title: '켜진 로어북과 본편을 다시 정리(모델 1회, 끝나면 여기 반영)', onclick: () => dact(async () => { D.worldText = D.plotText = null; await ask('storyRefresh', { chatId: S.chatId }); }, '본편 기억 정리를 시작했어요(끝나면 여기 반영)') }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('story') ? '정리 중…' : '지금 정리', disabled: D.busy || jobOn('story'), title: '켜진 로어북과 본편을 다시 정리(모델 1회, 끝나면 여기 반영)', onclick: () => dact(async () => { D.worldText = D.plotText = null; const r = await ask('storyRefresh', { chatId: S.chatId, wait: true }, 180000); if (r.state) S.d = r.state; drawer.flash(storyRes(r).text.replace(/ 내용은 서랍.*$/, '')); }) }),
         ]));
         box.append(el('h4', { text: `폰 흐름 (${fl.lines.length}줄) — 본편에 들어가는 SNS·커뮤니티·웹·뉴스 줄거리 · 정리 전 ${fl.pending}개` }));
         const fTa = el('textarea', { rows: 6, value: D.flowText ?? lines(fl.lines), oninput: (e) => { D.flowText = e.target.value; } });
         box.append(fTa, el('div', { class: 'cp-row' }, [
           el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveDigest', { chatId: S.chatId, flow: fTa.value }); D.flowText = null; }, '폰 흐름 저장') }),
-          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('flow') ? '정리 중…' : '지금 정리', disabled: D.busy || !fl.pending || jobOn('flow'), onclick: () => dact(async () => { D.flowText = null; await ask('recap', { chatId: S.chatId }); }, '폰 흐름 정리를 시작했어요') }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('flow') ? '정리 중…' : '지금 정리', disabled: D.busy || !fl.pending || jobOn('flow'), onclick: () => dact(async () => { D.flowText = null; const r = await ask('recap', { chatId: S.chatId, wait: true }, 180000); if (r.state) S.d = r.state; drawer.flash(flowRes(r).text.replace(/ 내용은 서랍.*$/, '')); }) }),
         ]));
         box.append(el('h4', { text: '본편에 넣는 글' }), el('div', { class: 'cp-row' }, [el('button', { class: 'cp-dbtn', type: 'button', text: '지금 보기', onclick: () => dact(async () => { D.preview = (await ask('preview', { chatId: S.chatId })).text; }) })]));
         if (D.preview) box.append(el('pre', { text: D.preview }));

@@ -314,6 +314,7 @@ export function cleanPerson(p = {}) {
     color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : colorOf(name),
     characterId: str(p.characterId, 80),
     note: str(p.note, 400),
+    rare: str(p.rare, 200), // 아껴 쓸 말버릇(0.10.3)
     // 주연/조연: 사용자가 정한 것(role)이 먼저, 없으면 카드 있는 사람(c:) = 주연, 나머지 = 조연·NPC.
     // 조연은 폰 프롬프트에 카드를 짧게 넣는다(말투·예시는 두고 나머지를 줄임).
     role: ['main', 'npc'].includes(p.role) ? p.role : '',
@@ -799,9 +800,26 @@ export function exampleLines(mes, char, user, n = 4) {
     }
     return q;
   }).filter((q) => q.length);
+  // 같은 첫머리(말버릇)는 한 번만 — 말버릇만 잔뜩 든 예시가 그 말버릇을 부추기지 않게(0.10.3)
   const out = [];
-  for (let i = 0; out.length < n && blocks.some((q) => q[i]); i++) for (const q of blocks) if (q[i] && out.length < n) out.push(q[i]);
+  const heads = new Set();
+  const headOf = (x) => x.replace(/\s+/g, '').slice(0, 8);
+  for (let i = 0; out.length < n && blocks.some((q) => q[i]); i++) for (const q of blocks) if (q[i] && out.length < n && !heads.has(headOf(q[i]))) { heads.add(headOf(q[i])); out.push(q[i]); }
   return out;
+}
+// 최근에 너무 자주 쓴 말버릇(0.10.3): 그 사람의 최근 글에서 2번 이상 나온 [괄호 말] · 같은 첫머리.
+// 투게더의 「말버릇 주의」와 같은 뜻 — 이번엔 쓰지 말고 다른 식으로 말하게 한다.
+export function overusedOf(texts, { min = 2 } = {}) {
+  const list = (texts || []).map((t) => String(t || '').trim()).filter(Boolean).slice(-15);
+  const count = new Map();
+  for (const t of list) {
+    const seen = new Set();
+    for (const m of t.matchAll(/\[([^\]\n]{2,24})\]/g)) if (!/^(사진|짤|\+?\d)/.test(m[1].trim())) seen.add(`[${m[1].trim()}]`);
+    const head = t.replace(/^["“]/, '').slice(0, 10).trim();
+    if (head.length >= 5) seen.add(`${head}…`);
+    for (const k of seen) count.set(k, (count.get(k) || 0) + 1);
+  }
+  return [...count].filter(([, n]) => n >= min).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => ({ phrase: k, n }));
 }
 export function castCard(c, { name = '', user = '', budget = 8000, examples = 4 } = {}) {
   if (!c) return '';
@@ -820,12 +838,14 @@ export function castCard(c, { name = '', user = '', budget = 8000, examples = 4 
   return [head, r ? (head ? `카드:\n${r}` : r) : '', tail].filter(Boolean).join('\n\n');
 }
 // 폰 프롬프트의 한 사람: { name, text }. 조연은 이름에 (supporting)을 달아 가볍게 쓰게 한다.
-export function personCard(p, card, { owner = '', mainBudget = 8000, subBudget = 1500, empty = '(정보 없음 — 이름과 흐름에 맞게)' } = {}) {
+export function personCard(p, card, { owner = '', mainBudget = 8000, subBudget = 1500, empty = '(정보 없음 — 이름과 흐름에 맞게)', overused = [] } = {}) {
   const sub = p.tier !== 'main';
   const text = [
     p.nick && p.nick !== p.name ? `닉네임: ${p.nick}` : '',
     card ? castCard(card, { name: p.name, user: owner, budget: sub ? subBudget : mainBudget, examples: sub ? 2 : 4 }) : '',
     p.note ? `메모: ${p.note}` : '',
+    p.rare ? `아껴 쓸 말버릇(카드에 있어도 폰에서는 열 번에 한 번 이하, 정말 드립 칠 때만): ${p.rare}` : '',
+    overused.length ? `말버릇 주의 — 최근 폰에서 너무 자주 씀, 이번엔 쓰지 말고 다른 식으로: ${overused.map((x) => `「${x.phrase}」(${x.n}번)`).join(', ')}` : '',
   ].filter(Boolean).join('\n');
   return { name: sub ? `${p.name} (supporting)` : p.name, text: text || empty };
 }

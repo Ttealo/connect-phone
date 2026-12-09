@@ -314,6 +314,7 @@ export function cleanPerson(p = {}) {
     color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : colorOf(name),
     characterId: str(p.characterId, 80),
     note: str(p.note, 400),
+    rare: str(p.rare, 200), // 아껴 쓸 말버릇(0.10.3)
     // 주연/조연: 사용자가 정한 것(role)이 먼저, 없으면 카드 있는 사람(c:) = 주연, 나머지 = 조연·NPC.
     // 조연은 폰 프롬프트에 카드를 짧게 넣는다(말투·예시는 두고 나머지를 줄임).
     role: ['main', 'npc'].includes(p.role) ? p.role : '',
@@ -799,9 +800,26 @@ export function exampleLines(mes, char, user, n = 4) {
     }
     return q;
   }).filter((q) => q.length);
+  // 같은 첫머리(말버릇)는 한 번만 — 말버릇만 잔뜩 든 예시가 그 말버릇을 부추기지 않게(0.10.3)
   const out = [];
-  for (let i = 0; out.length < n && blocks.some((q) => q[i]); i++) for (const q of blocks) if (q[i] && out.length < n) out.push(q[i]);
+  const heads = new Set();
+  const headOf = (x) => x.replace(/\s+/g, '').slice(0, 8);
+  for (let i = 0; out.length < n && blocks.some((q) => q[i]); i++) for (const q of blocks) if (q[i] && out.length < n && !heads.has(headOf(q[i]))) { heads.add(headOf(q[i])); out.push(q[i]); }
   return out;
+}
+// 최근에 너무 자주 쓴 말버릇(0.10.3): 그 사람의 최근 글에서 2번 이상 나온 [괄호 말] · 같은 첫머리.
+// 투게더의 「말버릇 주의」와 같은 뜻 — 이번엔 쓰지 말고 다른 식으로 말하게 한다.
+export function overusedOf(texts, { min = 2 } = {}) {
+  const list = (texts || []).map((t) => String(t || '').trim()).filter(Boolean).slice(-15);
+  const count = new Map();
+  for (const t of list) {
+    const seen = new Set();
+    for (const m of t.matchAll(/\[([^\]\n]{2,24})\]/g)) if (!/^(사진|짤|\+?\d)/.test(m[1].trim())) seen.add(`[${m[1].trim()}]`);
+    const head = t.replace(/^["“]/, '').slice(0, 10).trim();
+    if (head.length >= 5) seen.add(`${head}…`);
+    for (const k of seen) count.set(k, (count.get(k) || 0) + 1);
+  }
+  return [...count].filter(([, n]) => n >= min).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => ({ phrase: k, n }));
 }
 export function castCard(c, { name = '', user = '', budget = 8000, examples = 4 } = {}) {
   if (!c) return '';
@@ -820,12 +838,14 @@ export function castCard(c, { name = '', user = '', budget = 8000, examples = 4 
   return [head, r ? (head ? `카드:\n${r}` : r) : '', tail].filter(Boolean).join('\n\n');
 }
 // 폰 프롬프트의 한 사람: { name, text }. 조연은 이름에 (supporting)을 달아 가볍게 쓰게 한다.
-export function personCard(p, card, { owner = '', mainBudget = 8000, subBudget = 1500, empty = '(정보 없음 — 이름과 흐름에 맞게)' } = {}) {
+export function personCard(p, card, { owner = '', mainBudget = 8000, subBudget = 1500, empty = '(정보 없음 — 이름과 흐름에 맞게)', overused = [] } = {}) {
   const sub = p.tier !== 'main';
   const text = [
     p.nick && p.nick !== p.name ? `닉네임: ${p.nick}` : '',
     card ? castCard(card, { name: p.name, user: owner, budget: sub ? subBudget : mainBudget, examples: sub ? 2 : 4 }) : '',
     p.note ? `메모: ${p.note}` : '',
+    p.rare ? `아껴 쓸 말버릇(카드에 있어도 폰에서는 열 번에 한 번 이하, 정말 드립 칠 때만): ${p.rare}` : '',
+    overused.length ? `말버릇 주의 — 최근 폰에서 너무 자주 씀, 이번엔 쓰지 말고 다른 식으로: ${overused.map((x) => `「${x.phrase}」(${x.n}번)`).join(', ')}` : '',
   ].filter(Boolean).join('\n');
   return { name: sub ? `${p.name} (supporting)` : p.name, text: text || empty };
 }
@@ -1945,7 +1965,12 @@ export function start(api) {
   // 한 사람의 카드: 주연은 큰 분량(거의 그대로), 조연은 작은 분량. 말투 줄·예시 대사를 먼저 넣는다.
   const cardOf = async (c, p, settings, user, empty) => {
     const card = p.characterId ? await getChar(p.characterId, user) : null;
-    return personCard(p, card, { owner: c.personaName, mainBudget: settings.mainBudget, subBudget: settings.subBudget, empty });
+    // 최근 폰에서 이 사람이 쓴 글(메시지·SNS 글·댓글)에서 너무 자주 쓴 말버릇을 찾아 「말버릇 주의」로 알린다
+    const mine = [
+      ...Object.values(c.view.threads || {}).flat().filter((m) => m.from === p.id),
+      ...(c.sns || []).flatMap((x) => [x.from === p.id ? x : null, ...(x.comments || []).filter((k) => k.from === p.id)]).filter(Boolean),
+    ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).map((m) => m.text);
+    return personCard(p, card, { owner: c.personaName, mainBudget: settings.mainBudget, subBudget: settings.subBudget, empty, overused: overusedOf(mine) });
   };
 
   const cardsFor = async (c, ids, user, settings = null) => {
@@ -1960,15 +1985,17 @@ export function start(api) {
   };
   // ── SNS 생성(피드 새로고침·반응) ──
   const snsBusy = new Map(); // `${user}:${chatId}` → Set('feed' | postId)
-  const snsJob = async (chatId, user, key, fn, label = 'SNS') => {
+  // wait = 화면에서 직접 눌러 결과를 기다리는 경우: 결과를 돌려주고, 오류는 화면 알림 대신 그대로 던진다
+  const snsJob = async (chatId, user, key, fn, label = 'SNS', { wait = false } = {}) => {
     const bk = `${user}:${chatId}`;
     if (!snsBusy.has(bk)) snsBusy.set(bk, new Set());
     const set = snsBusy.get(bk);
-    if (set.has(key)) return;
+    if (set.has(key)) { if (wait) throw new Error('이미 하는 중이에요. 잠시 뒤에 다시 눌러 주세요.'); return; }
     set.add(key);
     push(user, chatId);
-    try { await fn(); } catch (e) {
+    try { return await fn(); } catch (e) {
       log('warn', `${label} 생성 실패 — ${e?.message || e}`);
+      if (wait) throw e;
       try { api.sendToFrontend({ type: 'error', chatId, error: `${label}: ${e?.message || e}` }, user); } catch {}
     } finally { set.delete(key); push(user, chatId); }
   };
@@ -2208,12 +2235,12 @@ export function start(api) {
   });
 
   // ── 폰 흐름: SNS·커뮤니티·웹·뉴스를 줄거리로 압축(폰을 끌 때 1회, 많이 쌓이면 저절로) ──
-  const flowRecap = (chatId, user, min = 1) => snsJob(chatId, user, 'flow', async () => {
+  const flowRecap = (chatId, user, min = 1, opts = {}) => snsJob(chatId, user, 'flow', async () => {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
-    if (!c.phone) return;
+    if (!c.phone) return { none: true };
     const pend = flowPending(c.phone, c.sns, c.comm, c.news);
-    if (pend.count < min) return;
+    if (pend.count < min) return { none: true, pending: pend.count };
     const text = await callLLM(user, buildFlowMessages({ prompts: settings.prompts, phone: c.phone, personaName: c.personaName, input: flowInput(c.view, c.phone, pend), clock: c.clock }), { ...settings, temperature: 0.4 }, { kind: 'memo', owner: c.personaName });
     const lines = parseNotes(text);
     if (!lines.length) { log('info', `흐름을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('폰 흐름을 정리하지 못했습니다.'); }
@@ -2227,7 +2254,8 @@ export function start(api) {
       phone.flow.at = Date.now();
       await savePhone(phone, user);
     });
-  }, '폰 흐름');
+    return { lines: lines.length, from: pend.count };
+  }, '폰 흐름', opts);
   // ── 본편 기억: 세계(로어북 켜진 항목)·줄거리를 압축해 폰 안 생성에 쓴다(본편 메시지 storyEvery개마다) ──
   const worldInfo = async (chatId, user) => {
     try {
@@ -2242,13 +2270,13 @@ export function start(api) {
       return out;
     } catch (e) { log('info', `로어북을 읽지 못함(권한 world_books?) — ${e?.message || e}`); return []; }
   };
-  const storyRefresh = (chatId, user, force = false) => snsJob(chatId, user, 'story', async () => {
+  const storyRefresh = (chatId, user, force = false, opts = {}) => snsJob(chatId, user, 'story', async () => {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
     if (!c.phone) return;
     // 직접 누르면 최근 장면까지 전부, 저절로면 최근 4개는 원문으로 따로 보므로 빼고
     const targets = storyTargets(c.msgs, c.phone.story, force ? 0 : 4, 40);
-    if (force && !targets.length) throw new Error('새로 정리할 본편이 없습니다.');
+    if (force && !targets.length) return { none: true }; // 이미 최신(정리 뒤 새 본편 없음)
     if (!targets.length || (!force && targets.length < (c.phone.cfg.storyEvery || Infinity))) return;
     const world = await worldInfo(chatId, user);
     const text = await callLLM(user, buildStoryMessages({ prompts: settings.prompts, story: c.phone.story, targets, world, personaName: c.personaName, chatName: c.chat.name || '' }), { ...settings, temperature: 0.3, maxTokens: Math.max(settings.maxTokens, 2000) }, { kind: 'memo', owner: c.personaName });
@@ -2262,19 +2290,21 @@ export function start(api) {
       phone.story = cleanStory({ world: r.world.length ? r.world : phone.story.world, plot: r.plot, upto: last.id, uptoIdx: idx, at: Date.now() });
       await savePhone(phone, user);
     });
-  }, '본편 기억');
+    return { world: r.world.length, plot: r.plot.length, from: targets.length };
+  }, '본편 기억', opts);
 
   // ── 선톡: 누가 먼저 연락할지 모델에게 묻고, 연락이 오면 폰 메시지로 넣는다(시계는 그대로) ──
-  const proactive = (chatId, user, since) => snsJob(chatId, user, 'dm', async () => {
+  const proactive = (chatId, user, since, opts = {}) => snsJob(chatId, user, 'dm', async () => {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
-    if (!c.phone) return;
+    if (!c.phone) return { sent: [] };
     const ids = Object.values(c.view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0).sort((a, b) => b.activity - a.activity).map((p) => p.id);
-    if (!ids.length) return;
+    if (!ids.length) return { sent: [], noOne: true };
     const cards = await cardsFor(c, ids, user);
     const text = await callLLM(user, buildProactiveMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, since }), settings, { kind: 'msg', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
-    if (/^\s*\(?\s*없음\s*\)?\s*$/.test(text.trim())) return;
+    if (/^\s*\(?\s*없음\s*\)?\s*$/.test(text.trim())) return { sent: [], asked: ids.length };
     const lines = parseBlock(text).filter((x) => x.k === 'msg');
+    const sent = [];
     await serial(user, async () => {
       const cc = await ctxOf(chatId, user);
       const phone = cc.phone;
@@ -2296,11 +2326,13 @@ export function start(api) {
         phone.msgs.push({ id: rid('m'), thread, from: who.id, text: l.text.slice(0, 2000), at: cc.clock.min, ...pos, seq: phone.seq, ts: Date.now() });
         notify(phone, { kind: 'msg', icon: '💬', title: who.nick || who.name, text: cut(l.text, 80), who: who.id, go: { screen: 'chat', thread }, at: cc.clock.min });
         if (n < 3) chatLog(chatId, user, 'msg', `${threadTitle(cc.view, thread)} — ${who.nick || who.name}: "${cut(l.text, 50)}"`, cc.clock.min);
+        sent.push({ who: who.nick || who.name, where: threadTitle(cc.view, thread), text: cut(l.text, 60), thread });
         n++;
       }
       if (n) await savePhone(phone, user);
     });
-  });
+    return { sent, asked: ids.length };
+  }, '선톡', opts);
   // 자동: 이야기 시간이 설정만큼 흐르면 피드 갱신·선톡 살피기(본편 응답이 끝날 때, 시간 굴리기·맞추기 뒤)
   const DM_CHANCE = [0, 0.35, 0.6, 0.9];
   const ticking = new Map();
@@ -2572,14 +2604,16 @@ export function start(api) {
       });
     },
     // 폰을 끌 때: 쌓인 폰 흐름을 한 번 정리(기다리지 않음)
-    async recap({ chatId }, user) {
+    // wait: 버튼으로 눌렀을 때 결과를 기다려 돌려준다(폰을 닫을 때의 정리는 기다리지 않음)
+    async recap({ chatId, wait = false }, user) {
       if (!validChat(chatId)) return { started: false };
-      flowRecap(chatId, user, 1);
-      return { started: true };
+      if (!wait) { flowRecap(chatId, user, 1); return { started: true }; }
+      const result = await flowRecap(chatId, user, 1, { wait: true });
+      return { result, state: await publicState(await ctxOf(chatId, user), user) };
     },
     async storyRefresh({ chatId }, user) {
-      storyRefresh(chatId, user, true);
-      return { started: true };
+      const result = await storyRefresh(chatId, user, true, { wait: true });
+      return { result, state: await publicState(await ctxOf(chatId, user), user) };
     },
     // 서랍에서 고치기: 본편 기억(세계·줄거리)·폰 흐름
     async saveDigest({ chatId, world, plot, flow }, user) {
@@ -2748,8 +2782,8 @@ export function start(api) {
     async nudge({ chatId }, user) {
       const c = await ctxOf(chatId, user);
       if (!c.phone) throw new Error('폰이 없습니다.');
-      proactive(chatId, user, Math.max(0, c.clock.min != null && c.phone.auto.dmAt != null ? c.clock.min - c.phone.auto.dmAt : 0));
-      return { started: true };
+      const result = await proactive(chatId, user, Math.max(0, c.clock.min != null && c.phone.auto.dmAt != null ? c.clock.min - c.phone.auto.dmAt : 0), { wait: true });
+      return { result, state: await publicState(await ctxOf(chatId, user), user) };
     },
     async saveBoard({ chatId, board, preset }, user) {
       return serial(user, async () => {

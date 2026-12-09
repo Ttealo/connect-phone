@@ -411,3 +411,17 @@ test('사람: 주연/조연 직접 정하기', () => {
   assert.equal(cleanPerson({ id: 'n:1', name: '엑스', role: 'main' }).tier, 'main');
   assert.equal(cleanPerson({ id: 'n:1', name: '엑스', role: 'zz' }).role, '');
 });
+
+// ── 0.10.3: 말버릇 ──
+import { overusedOf, exampleLines as exLines } from '../src/core.js';
+test('말버릇: 최근 글에서 2번 넘게 쓴 [괄호 말]·첫머리를 찾고, 예시 대사는 같은 첫머리를 한 번만', () => {
+  const o = overusedOf(['자, [시스템 메시지] — 수면 판정', '밥은 먹었냐', '자, [시스템 메시지] — 카페인 버프', '[사진: 노트] 정리', '[사진: 컵] 야식']);
+  assert.deepEqual(o.map((x) => x.phrase).sort(), ['[시스템 메시지]', '자, [시스템 메시…'].sort());
+  assert.ok(o.every((x) => x.n === 2));
+  assert.deepEqual(overusedOf(['하나', '둘셋넷다섯여섯']), []);
+  const ex = exLines('<START>\n{{char}}: "자, [시스템 메시지] — 하나 둘"\n<START>\n{{char}}: "자, [시스템 메시지] — 셋 넷"\n<START>\n{{char}}: "밥은 먹고 다니냐"', '콜백', '하루');
+  assert.deepEqual(ex, ['자, [시스템 메시지] — 하나 둘', '밥은 먹고 다니냐']);
+  const pc = personCard({ name: '콜백', tier: 'main', rare: '[시스템 메시지]' }, null, { overused: o });
+  assert.match(pc.text, /아껴 쓸 말버릇[^\n]*: \[시스템 메시지\]/);
+  assert.match(pc.text, /말버릇 주의[^\n]*「\[시스템 메시지\]」\(2번\)/);
+});

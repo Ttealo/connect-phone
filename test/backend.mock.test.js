@@ -743,3 +743,30 @@ test('주연/조연: 주연은 카드를 거의 그대로, 조연으로 바꾸�
   for (let i = 0; i < 200 && !ok; i++) { ok = (await h.ask('state', { chatId: 'chat1' })).threads['dm:c:cb'].some((m) => m.text === '어'); if (!ok) await new Promise((x) => setTimeout(x, 5)); }
   assert.ok(ok);
 });
+
+test('동작 버튼: 선톡 시험·본편 기억·폰 흐름은 결과를 기다려 돌려준다(저장이 아님)', async () => {
+  const h = fakeHost({ replies: ['DM 콜백: 자, [시스템 메시지] — 기상 판정', '(없음)'] });
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  let r = await h.ask('nudge', { chatId: 'chat1' });
+  assert.deepEqual(r.result.sent.map((x) => [x.who, x.text]), [['콜백', '자, [시스템 메시지] — 기상 판정']]);
+  assert.ok(r.state.threads['dm:c:cb'].some((m) => m.text.includes('기상 판정')));
+  r = await h.ask('nudge', { chatId: 'chat1' });
+  assert.deepEqual([r.result.sent.length, r.result.asked], [0, 1]);
+  // 본편 기억: 정리 뒤 새 본편이 없으면 오류 대신 「이미 최신」(모델 호출 없음)
+  h.calls.length = 0;
+  const p = h.files.get('user1|chats/chat1.json'); p.story = { ...(p.story || {}), upto: 'a1', uptoIdx: 1, world: [], plot: ['x'], at: 1 }; h.files.set('user1|chats/chat1.json', p);
+  r = await h.ask('storyRefresh', { chatId: 'chat1' });
+  assert.equal(r.result.none, true);
+  assert.equal(h.calls.length, 0);
+  r = await h.ask('recap', { chatId: 'chat1', wait: true });
+  assert.equal(r.result.none, true);
+  // 말버릇 주의: 콜백이 같은 말버릇을 두 번 썼으면 다음 생성 카드에 들어간다
+  await h.ask('send', { chatId: 'chat1', thread: 'dm:c:cb', text: '일어났어' });
+  const st = h.files.get('user1|chats/chat1.json');
+  st.seq += 1; st.msgs.push({ id: 'mx', thread: 'dm:c:cb', from: 'c:cb', text: '자, [시스템 메시지] — 또 판정', at: null, seq: st.seq, ts: 1 }); h.files.set('user1|chats/chat1.json', st);
+  h.calls.length = 0;
+  await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
+  for (let i = 0; i < 200 && !h.calls.length; i++) await new Promise((x) => setTimeout(x, 5));
+  assert.match(h.calls[0].messages.find((m) => m.role === 'user').content, /말버릇 주의[^\n]*「\[시스템 메시지\]」\(2번\)/);
+});
