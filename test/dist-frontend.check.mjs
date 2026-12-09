@@ -282,6 +282,7 @@ ok(/본편 화면에 폰 기록/.test(text()) && [...root().querySelectorAll('.c
 click('.cp-chip', '웹·뉴스'); await wait(60);
 ok(![...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '웹·뉴스'), '설정: 기록 종류 끄기');
 ok(root().querySelector('.cp-toast')?.textContent === '✓ 본편 화면에 폰 기록: 웹·뉴스', '설정: 바꾸면 무엇이 바뀌었는지 알림');
+ok([...root().querySelectorAll('b')].find((b) => b.textContent.startsWith('본편 화면에 폰 기록'))?.querySelector('.cp-savedmark')?.textContent === '✓ 저장됨 · 웹·뉴스', '설정: 바꾼 자리 옆에 저장됨 표시가 남음');
 // 설정: 본편 기억·폰 흐름
 ok(/본편 기억\(폰 안 생성에 쓰는 세계·줄거리\)/.test(text()) && [...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '10메시지') && /폰 흐름\(본편에 들어가는 줄거리\)/.test(text()), '설정: 본편 기억 주기·폰 흐름');
 click('.cp-chip', '20메시지'); await wait(60);
@@ -326,6 +327,7 @@ bud.value = '1200'; bud.dispatchEvent(new window.Event('input'));
 await wait(80);
 let st = files.get('user1|settings.json');
 ok(/✓ 설정 저장 — 다음 생성부터 적용/.test(tabRoot.querySelector('.cp-dsaved')?.textContent || ''), '서랍: 저장하면 위에 저장 표시');
+ok(/✓ 설정 저장 — 다음 생성부터 적용 · \d\d:\d\d:\d\d/.test(tabRoot.querySelector('.cp-dlast')?.textContent || ''), '서랍: 저장 버튼 옆에 마지막 저장 시각');
 ok(st.kinds.msg.connectionId === 'k2' && st.kinds.msg.extra === '메시지는 더 짧게' && st.kinds.sns.connectionId === 'k1' && st.kinds.web.koGuide === 'on' && st.kinds.comm.connectionId === '' && st.subBudget === 1200 && st.mainBudget === 8000, '서랍: 종류별 연결·지침·분량 저장');
 ok(/DeepSeek V4\.1 Flash · deepseek-v4\.1-flash · 한국어 자연화 켜짐/.test(kdet()[0].querySelector('summary').textContent) && /보조 · flash · 한국어 자연화 꺼짐/.test(kdet()[1].querySelector('summary').textContent) && /웹 — 본편 연결 \(기본\) · 한국어 자연화 켜짐/.test(kdet()[3].querySelector('summary').textContent), '서랍: 저장 뒤 종류별 실제 상태(자동=DeepSeek면 켜짐)');
 // 서랍: 본편 프리셋 블록 고르기

@@ -336,6 +336,10 @@ const CSS = `
 .cp-dsaved{position:sticky;top:0;z-index:5;background:#2d7d46;color:#fff;padding:6px 10px;border-radius:6px;font-size:12px}
 .cp-dsaved.cp-bad{background:#a12d2f}
 .cp-hint{opacity:.72;font-size:11px;line-height:1.45;margin-top:-6px}
+.cp-savedmark{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:9px;background:#2d7d46;color:#fff!important;font-size:11px;font-weight:600;vertical-align:middle}
+.cp-chip.cp-justsaved,.cp-sw.cp-justsaved,.cp-btn.cp-justsaved{outline:2px solid #3ba55c;outline-offset:2px;animation:cp-pulse 1s ease-out 3}
+@keyframes cp-pulse{0%{outline-color:#3ba55c}50%{outline-color:#3ba55c00}100%{outline-color:#3ba55c}}
+.cp-dlast{font-size:11.5px;color:#3ba55c;font-weight:600}
 .cp-drawer h4{margin:6px 0 0;font-size:13px}
 .cp-drawer pre{white-space:pre-wrap;font-size:11px;background:var(--lumiverse-fill-subtle,#0002);padding:8px;border-radius:6px;max-height:360px;overflow:auto}
 .cp-drawer label{display:flex;flex-direction:column;gap:3px;font-size:12px}
@@ -471,7 +475,7 @@ export function setup(ctx) {
     if (!msg) return;
     root.append(el('div', { class: `cp-toast${bad ? ' cp-bad' : ''}`, text: msg }));
     clearTimeout(toastT);
-    toastT = setTimeout(() => root.querySelector('.cp-toast')?.remove(), 2200);
+    toastT = setTimeout(() => root.querySelector('.cp-toast')?.remove(), 5000);
   };
   // 누른 칩·버튼의 이름과 그 위 제목(<b>)으로 「제목: 고른 것」을 만든다
   const headOf = (node) => { let n = node; for (let i = 0; n && i < 8; i++) { n = n.previousElementSibling; if (n?.tagName === 'B') return n.textContent.trim(); } return ''; };
@@ -483,7 +487,29 @@ export function setup(ctx) {
     if (/정리|보기|불러오/.test(name)) return `✓ ${name} — 요청했어요`;
     return '';
   };
-  const noteTap = (e) => { const t = e.target?.closest?.('.cp-chip, .cp-sw, .cp-btn, input[type="color"]'); lastTap = t ? { msg: tapMsg(t), at: Date.now() } : null; };
+  const noteTap = (e) => {
+    const t = e.target?.closest?.('.cp-chip, .cp-sw, .cp-btn, input[type="color"]');
+    if (!t) { lastTap = null; return; }
+    const group = t.closest('.cp-chips, .cp-sws');
+    lastTap = { msg: tapMsg(t), head: group ? headOf(group) : '', name: (t.title || t.textContent || '').trim(), kind: group ? 'chip' : t.matches('.cp-btn') ? 'btn' : 'other', at: Date.now() };
+  };
+  // 저장된 자리 표시: 그 화면에 있는 동안 제목 옆에 「✓ 저장됨」이 남고, 누른 칩·버튼은 잠깐 테두리가 깜빡인다
+  const markSaved = () => {
+    const m = S.saved;
+    if (!m || m.screen !== S.screen) return;
+    const fresh = Date.now() - m.at < 4000;
+    if (m.kind === 'chip' && m.head) {
+      const h = [...root.querySelectorAll('b')].find((b) => b.textContent.trim() === m.head);
+      if (!h) return;
+      h.append(el('span', { class: 'cp-savedmark', text: `✓ 저장됨 · ${m.name}` }));
+      if (fresh) { let g = h.nextElementSibling; for (let i = 0; g && i < 4 && !g.matches('.cp-chips, .cp-sws'); i++) g = g.nextElementSibling; [...(g?.querySelectorAll('.cp-chip, .cp-sw') || [])].find((b) => (b.title || b.textContent).trim() === m.name)?.classList.add('cp-justsaved'); }
+    } else if (m.kind === 'btn' && m.name) {
+      const b = [...root.querySelectorAll('.cp-btn')].find((x) => x.textContent.trim() === m.name);
+      if (!b) return;
+      b.after(el('span', { class: 'cp-savedmark', text: '✓ 저장됨' }));
+      if (fresh) b.classList.add('cp-justsaved');
+    }
+  };
   const act = async (fn) => {
     let ok = true;
     try { const r = await fn(); if (r && 'connected' in r) S.d = r; S.error = ''; } catch (e) { S.error = e.message; ok = false; }
@@ -492,7 +518,7 @@ export function setup(ctx) {
     keepScroll = true;
     render(); drawer.render();
     if (!ok) toast(`저장하지 못했어요 — ${S.error}`, true);
-    else if (tap?.msg) toast(tap.msg);
+    else if (tap?.msg) { toast(tap.msg); S.saved = { ...tap, screen: S.screen, at: Date.now() }; markSaved(); }
   };
 
   // 안 읽은 수: 대화방마다 본 개수(채팅별)
@@ -609,7 +635,9 @@ export function setup(ctx) {
       el('button', { type: 'button', title: '홈', 'aria-label': '홈', html: NAV.home, onclick: () => go('home') }),
       el('button', { type: 'button', title: '뒤로', 'aria-label': '뒤로', html: NAV.back, onclick: goBack }),
     ]));
+    if (renderedScreen !== S.screen) S.saved = null; // 다른 화면으로 가면 저장 표시를 지운다
     renderedScreen = S.screen;
+    markSaved();
     if (tops.length) [...root.querySelectorAll('.cp-scroll, .cp-feed')].forEach((x, i) => { if (tops[i] != null) x.scrollTop = tops[i]; });
   }
   let renderedScreen = null;
@@ -1611,6 +1639,8 @@ export function setup(ctx) {
       // msg = 성공하면 서랍 위에 잠깐 보일 「무엇을 저장했는지」
       const dact = async (fn, msg = '') => { D.busy = true; drawer.render(); try { await fn(); D.msg = ''; if (msg) drawer.flash(msg); } catch (e) { D.msg = e.message; drawer.flash(`저장하지 못했어요 — ${e.message}`, true); } D.busy = false; drawer.render(); };
       const hint = (text) => el('div', { class: 'cp-hint', text });
+      // 마지막으로 저장한 것: 시각과 내용이 버튼 옆에 남는다(사라지지 않음)
+      const lastSaved = () => (D.lastSave?.text ? el('span', { class: 'cp-dlast', text: `${D.lastSave.text} · ${D.lastSave.at.toTimeString().slice(0, 8)}` }) : null);
       const box = el('div', { class: 'cp-drawer' });
       box.append(el('div', { class: 'cp-row' }, [el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '📱 폰 열기', onclick: () => toggle(true) })]));
       if (D.msg) box.append(el('div', { style: 'color:#f23f43', text: D.msg }));
@@ -1692,7 +1722,7 @@ export function setup(ctx) {
           );
           box.append(det);
         }
-        box.append(hint('기본 지침 자체를 바꾸려면 아래 「지침」에서 고쳐 쓰세요. 위 칸들과 종류별 칸은 [설정 저장]을 눌러야 저장되고, 다음 생성부터 적용돼요.'), save);
+        box.append(hint('기본 지침 자체를 바꾸려면 아래 「지침」에서 고쳐 쓰세요. 위 칸들과 종류별 칸은 [설정 저장]을 눌러야 저장되고, 다음 생성부터 적용돼요.'), el('div', { class: 'cp-row', style: 'align-items:center;gap:8px;flex-wrap:wrap' }, [save, lastSaved()]));
         // 본편 프리셋 블록 고르기: 블록마다 종류별 체크(바로 저장)
         const picks = s.presetPicks || [];
         const savePicks = (list, msg) => dact(async () => { const r = await ask('saveSettings', { settings: { presetPicks: list.filter((x) => x.kinds.length) } }); D.settings = r.settings; D.kindState = r.kindState || D.kindState; if (D.ns) D.ns.presetPicks = r.settings.presetPicks; if (S.d) S.d.settings = D.settings; }, msg);
@@ -1703,7 +1733,7 @@ export function setup(ctx) {
           x.kinds = on ? [...new Set([...x.kinds, kind])] : x.kinds.filter((q) => q !== kind);
           savePicks(list, `「${b.name}」 ${on ? '넣음' : '뺌'} — ${KINDS[kind].label}`);
         };
-        box.append(el('h4', { text: '본편 프리셋에서 넣을 블록 — 종류별로 체크' }));
+        box.append(el('h4', { text: '본편 프리셋에서 넣을 블록 — 종류별로 체크(누르면 바로 저장)' }), lastSaved());
         box.append(picks.length ? el('div', {}, picks.map((x) => el('div', { style: 'font-size:12px' }, [
           `· ${x.presetName} / ${x.name} (${x.kinds.map((q) => KINDS[q]?.label || q).join('·')}) `,
           el('button', { class: 'cp-dbtn', type: 'button', style: 'padding:0 6px', text: '빼기', disabled: D.busy, onclick: () => savePicks(picks.filter((q) => q !== x), `「${x.name}」 뺌`) }),
@@ -1759,7 +1789,8 @@ export function setup(ctx) {
     flash(text, bad = false) {
       D.saved = { text: bad ? text : `✓ ${text}`, bad };
       clearTimeout(D.savedT);
-      D.savedT = setTimeout(() => { D.saved = null; drawer.render(); }, 2600);
+      D.lastSave = { text: bad ? '' : `✓ ${text}`, at: new Date() };
+      D.savedT = setTimeout(() => { D.saved = null; drawer.render(); }, 8000);
     },
   };
   const loadSettings = async () => {
