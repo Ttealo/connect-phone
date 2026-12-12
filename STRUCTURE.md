@@ -1,6 +1,7 @@
 # 커넥트폰 구조 가이드
 
 > 대상 버전: 0.10.0 · 루미버스(Lumiverse) Spindle 확장 · 작성 2026-12-08, 0.10.0 보탬 2026-12-09
+> 2026-12-12: 지금 버전은 0.10.5. 0.10.1~0.10.5에서 바뀐 것(저장 표시, 동작 버튼 결과, 말버릇 주의·`rare` 칸, 잘린 답 다시 생성, 별칭이 출연진을 따름)은 아직 이 문서 본문에 안 들어갔다 — README와 [현황·계획.md](현황·계획.md) 참고.
 > 이 문서는 **어떻게 돌아가는가**와 **처음부터 세팅하는 법**을 다룬다. 기능 목록과 블록 형식 요약은 [README.md](README.md), 처음 기획은 [PLAN.md](PLAN.md).
 
 읽는 순서:
@@ -499,7 +500,7 @@ node scripts/build.js
 npm test
 ```
 
-- `npm test` = 단위(`test/core.test.js` 24개) + 가짜 호스트(`test/backend.mock.test.js` 18개) + 빌드 + 가짜 DOM 화면(`test/dist-frontend.check.mjs` 80개). 화면 점검은 `../charge_P/node_modules/linkedom`을 쓴다.
+- `npm test` = 단위(`test/core.test.js` 25개) + 가짜 호스트(`test/backend.mock.test.js` 20개) + 빌드 + 가짜 DOM 화면(`test/dist-frontend.check.mjs` 85개). 화면 점검은 `../charge_P/node_modules/linkedom`을 쓴다.
 - 브라우저 미리보기: `node scripts/preview.js` → `http://localhost:5178/test/preview.html`(가짜 호스트 + 실제 백엔드 코드, 모델 호출 없음).
 - 버전은 `spindle.json`과 `package.json` 둘 다 올린다.
 - 배포: GitHub `Ttealo/connect-phone`에 푸시 → 루미버스 확장 패널에서 업데이트(또는 `POST /api/v1/spindle/<확장 id>/update`).
