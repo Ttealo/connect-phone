@@ -154,6 +154,52 @@ export function storyCastOf(chat) {
   }
   return out.slice(0, 40);
 }
+// ── 드라마투르그(dramaturg) 상태 읽기(0.11) ──
+// 드라마투르그가 채팅 메타데이터 dramaturg에 「어디서 읽을지」(read)와 만난 인물(cast)을 적어 둔다.
+// 시계·장소는 그 설정대로 메시지에서 매번 다시 읽는다(스와이프·삭제·분기에 맞음).
+//   read = { tag, time: { from: 'hud'|'attr', key }, place, cast }
+//   hud: 응답 본문(태그 밖)의 표시 기호 뒤 글을 ｜ | 줄 끝까지(기호 여러 개면 이어 붙임) · attr: 기록장 태그의 칸
+const okSrc = (v) => v && typeof v === 'object' && (v.from === 'hud' || v.from === 'attr') && typeof v.key === 'string' && v.key.trim() ? { from: v.from, key: v.key.trim().slice(0, 80) } : null;
+export function dramaturgOf(chat) {
+  const d = chat?.metadata?.dramaturg;
+  if (!d || typeof d !== 'object' || !d.read || typeof d.read !== 'object') return null;
+  const read = { tag: /^[A-Za-z][\w-]{0,39}$/.test(String(d.read.tag || '')) ? String(d.read.tag) : '', time: okSrc(d.read.time), place: okSrc(d.read.place) };
+  const cast = (Array.isArray(d.cast) ? d.cast : []).map((m) => str(m?.name, 40).trim()).filter(Boolean).slice(0, 60);
+  if (!read.time && !read.place && !cast.length) return null;
+  return { read, cast: [...new Set(cast)] };
+}
+const stripTags = (t) => String(t || '').replace(/<([A-Za-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1\s*>/g, '').replace(/<[^>]*>/g, '');
+function dmtHud(text, key) {
+  const body = stripTags(text);
+  const parts = [];
+  for (const mark of key.split(/\s+/).filter(Boolean)) {
+    const at = body.indexOf(mark);
+    if (at < 0) continue;
+    const v = body.slice(at + mark.length).split(/[｜|\r\n]/)[0].replace(/\s+/g, ' ').trim();
+    if (v) parts.push(v);
+  }
+  return parts.length ? parts.join(' ') : undefined;
+}
+function dmtAttr(text, tag, key) {
+  if (!tag) return undefined;
+  const opens = [...String(text || '').matchAll(new RegExp(`<${tag}(?![\\w-])((?:"[^"]*"|[^">])*)>`, 'gi'))];
+  if (!opens.length) return undefined;
+  const attrs = opens[opens.length - 1][1];
+  const m = new RegExp(`(?:^|[\\s"])${key}\\s*=\\s*"([^"]*)"`).exec(attrs);
+  return m ? m[1] : undefined;
+}
+// 응답 하나에서 시간·장소. 못 찾으면 undefined.
+export function readDramaturg(text, read) {
+  const out = {};
+  for (const k of ['time', 'place']) {
+    const src = read?.[k];
+    if (!src) continue;
+    const v = src.from === 'hud' ? dmtHud(text, src.key) : dmtAttr(text, read.tag, src.key);
+    if (v !== undefined && v.trim()) out[k] = v.trim().slice(0, 200);
+  }
+  return out;
+}
+
 // 본편에서 사용자와 이미 만난 인물: 스토리그룹 상태 블록의 「관계:」「핵심인물:」 줄에 나온 이름(정규화)
 export function storyMet(msgs) {
   const out = new Set();
@@ -248,8 +294,8 @@ export function parseBlock(body) {
 
 // 채팅 메시지 목록(시간순, {id, role, content}) → 본편이 정한 상태
 // 블록은 assistant 응답에서만 읽는다. 스와이프·삭제·편집이 있어도 매번 처음부터 다시 접으면 맞는다.
-export function foldChat(messages) {
-  const st = { clockMin: null, approx: false, anchorIdx: -1, anchorId: '', clockRaw: '', clockSrc: '', place: '', placeIdx: -1, memo: '', story: [], sns: [], comm: [], news: [], statuses: {}, voice: {}, blocks: 0, storyGroup: false, ids: [], roles: [] };
+export function foldChat(messages, dmt = null) {
+  const st = { clockMin: null, approx: false, anchorIdx: -1, anchorId: '', clockRaw: '', clockSrc: '', place: '', placeIdx: -1, memo: '', story: [], sns: [], comm: [], news: [], statuses: {}, voice: {}, blocks: 0, storyGroup: false, dramaturg: false, ids: [], roles: [] };
   const setTime = (v, i, id, src) => {
     const t = parseStoryTimeEx(v, st.clockMin);
     if (t) { st.clockMin = t.min; st.approx = t.approx; st.anchorIdx = i; st.anchorId = id; st.clockRaw = ''; st.clockSrc = src; } else st.clockRaw = v;
@@ -265,10 +311,14 @@ export function foldChat(messages) {
     if (cmds.length) st.blocks++;
     const cTime = cmds.find((c) => c.k === 'time');
     const cPlace = cmds.find((c) => c.k === 'place');
-    // 같은 응답에 둘 다 있으면 커넥트폰 블록이 먼저
+    // 드라마투르그 상태 읽기(메타데이터의 read대로): 시간·장소
+    const dm = dmt?.read ? readDramaturg(content, dmt.read) : {};
+    if (dm.time || dm.place) st.dramaturg = true;
+    // 같은 응답에 여럿 있으면 커넥트폰 블록 → 스토리그룹 → 드라마투르그 순
     if (cTime) setTime(cTime.v, i, m.id, 'connect');
     else if (sg.time) setTime(sg.time, i, m.id, 'story_group');
-    if (cPlace || sg.place) { st.place = (cPlace?.v || sg.place); st.placeIdx = i; }
+    else if (dm.time) setTime(dm.time, i, m.id, 'dramaturg');
+    if (cPlace || sg.place || dm.place) { st.place = (cPlace?.v || sg.place || dm.place); st.placeIdx = i; }
     const items = [];
     for (const c of cmds) {
       if (c.k === 'memo') st.memo = c.v;
@@ -1624,8 +1674,10 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
     fillPrompt('inject', { owner: me }, prompts),
     '',
     // 기록 형식은 읽는 쪽이 그대로 찾으므로 지침 편집에서 빼 둔다
-    ...(fold.storyGroup ? [
-      'Record — Connect Phone also reads the time and place lines of the Story Group state block (<state_update>); there is one clock. Continue that time from "Now" above (including time passed on the phone) and write it down to hour:minute, like "2026년 3월 14일(토) 23:40".',
+    ...(fold.storyGroup || fold.dramaturg ? [
+      fold.storyGroup
+        ? 'Record — Connect Phone also reads the time and place lines of the Story Group state block (<state_update>); there is one clock. Continue that time from "Now" above (including time passed on the phone) and write it down to hour:minute, like "2026년 3월 14일(토) 23:40".'
+        : 'Record — Connect Phone reads the time and place from the story\'s own status line (HUD) at the top of each response; there is one clock. Keep writing that HUD in its usual form, continuing the time from "Now" above (including time passed on the phone), to hour:minute.',
       'Only if phone messages were exchanged, a post or news went up on SNS or a community, or a status changed in this response, append the block below at the very end of the response (hidden on screen). Otherwise don\'t:',
       '<connect>',
       `DM 이름: 글 | DM ${me}→이름: 글 | 문자 이름: 글 | 채널 서버/#채널 이름: 글 | SNS 이름: 글 [사진: 설명] | 커뮤 게시판/작성자(표시이름): 제목 | 본문 | 뉴스 언론사: 제목 | 요약   (one per line)`,
@@ -3239,6 +3291,7 @@ export function setup(ctx) {
         el('div', { class: 'cp-mut', style: 'margin-top:6px', text: c.since ? `마지막 장면 뒤 폰에서 ${c.sinceLabel} 흘렀어요. 다음 본편 응답이 이어서 시작해요.` : '본편과 시간이 맞춰져 있어요.' }),
         c.approx ? el('div', { class: 'cp-mut', text: `본편이 시각을 대략으로 적어서("저녁 무렵" 같은) 가까운 시각으로 잡았어요. 정확히 하려면 아래에서 맞춰 주세요.` }) : null,
         c.storyGroup ? el('div', { class: 'cp-mut', text: '시계 출처: 스토리그룹 상태 블록의 시간·장소 줄과 같이 써요.' }) : null,
+        c.dramaturg ? el('div', { class: 'cp-mut', text: '시계 출처: 드라마투르그가 읽는 본편 HUD의 시간·장소와 같이 써요.' }) : null,
         c.raw ? el('div', { class: 'cp-err', text: `본편이 적은 "${c.raw}"을 시각으로 읽지 못했어요. 아래에서 맞춰 주세요.` }) : null,
       ]),
       el('b', { text: '시간 굴리기' }),

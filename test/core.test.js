@@ -5,6 +5,7 @@ import {
   parseStoryTime, parseStoryTimeEx, parseSgBlock, fmtFull, fmtLabel, mkMin, parseBlock, foldChat, stripBlocks, cleanPhone, clockNow, logAdd, logSet,
   buildView, threadKey, parseReply, buildInjection, organizeTargets, parseNotes, blockSummary, cleanServer,
   addLog, stripLog, renderLog, hasLog, cleanMe, cleanPerson, threadLines, buildReplyMessages,
+  dramaturgOf, readDramaturg,
 } from '../src/core.js';
 
 test('이야기 시각 읽기', () => {
@@ -424,4 +425,35 @@ test('말버릇: 최근 글에서 2번 넘게 쓴 [괄호 말]·첫머리를 찾
   const pc = personCard({ name: '콜백', tier: 'main', rare: '[시스템 메시지]' }, null, { overused: o });
   assert.match(pc.text, /아껴 쓸 말버릇[^\n]*: \[시스템 메시지\]/);
   assert.match(pc.text, /말버릇 주의[^\n]*「\[시스템 메시지\]」\(2번\)/);
+});
+
+test('드라마투르그 상태: HUD·기록장 칸에서 시계·장소, 지시는 HUD 쪽으로', () => {
+  const chat = { metadata: { dramaturg: { v: 1, read: { tag: 'Panel', time: { from: 'hud', key: '📅 🕒' }, place: { from: 'attr', key: 'where' } }, cast: [{ id: 'd:리아', name: '리아' }] } } };
+  const d = dramaturgOf(chat);
+  assert.deepEqual(d.cast, ['리아']);
+  assert.equal(dramaturgOf({ metadata: {} }), null);
+  assert.equal(dramaturgOf({ metadata: { dramaturg: { read: {} } } }), null);
+  assert.deepEqual(readDramaturg('📅2026년 5월 2일(토)｜🕒18:02 🌙\n<Panel where="도서관"></Panel>', d.read), { time: '2026년 5월 2일(토) 18:02 🌙', place: '도서관' });
+  assert.deepEqual(readDramaturg('<Panel a="📅 속"></Panel>', d.read), {}, '태그 안 표시는 안 읽음');
+  const msgs = [
+    { id: 'a1', role: 'assistant', content: '📅2026년 3월 14일(토)｜🕒23:40\n장면\n<Panel where="집"></Panel>' },
+    { id: 'u1', role: 'user', content: '📅2030년 1월 1일 · 사용자 글은 안 읽음' },
+    { id: 'a2', role: 'assistant', content: '장면만' },
+  ];
+  const f = foldChat(msgs, d);
+  assert.equal(fmtFull(f.clockMin), '2026-03-14 23:40');
+  assert.equal(f.clockSrc, 'dramaturg');
+  assert.equal(f.anchorId, 'a1');
+  assert.equal(f.place, '집');
+  assert.equal(f.dramaturg, true);
+  assert.equal(foldChat(msgs).dramaturg, false, '메타데이터 없으면 읽지 않음');
+  // 같은 응답에 커넥트폰 블록이 있으면 그쪽이 먼저
+  const f2 = foldChat([{ id: 'a1', role: 'assistant', content: '📅2026년 3월 14일(토)｜🕒23:40\n<connect>\n시간: 2026-03-15 01:00\n</connect>' }], d);
+  assert.equal(fmtFull(f2.clockMin), '2026-03-15 01:00');
+  const phone = cleanPhone({ chatId: 'c1', me: { name: '하루' } }, 'c1');
+  const text = buildInjection({ view: buildView(phone, f, '하루'), phone, fold: f, clock: clockNow(f, phone), personaName: '하루' });
+  assert.match(text, /status line \(HUD\)/);
+  assert.doesNotMatch(text, /시간: YYYY-MM-DD/, '시간 줄을 쓰라고 하지 않음');
+  const plain = foldChat(msgs);
+  assert.match(buildInjection({ view: buildView(phone, plain, '하루'), phone, fold: plain, clock: clockNow(plain, phone), personaName: '하루' }), /시간: YYYY-MM-DD/, '드라마투르그 없으면 지금처럼');
 });

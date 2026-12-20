@@ -793,3 +793,19 @@ test('답이 한도에서 잘리면 넉넉한 한도로 한 번 더 — 그래�
   const e = await h.ask('saveMemory', { chatId: 'chat1', notes: '' });
   assert.deepEqual([e.memory.notes.length, e.memory.pending], [0, 3]);
 });
+
+test('드라마투르그 상태(0.11): 만난 인물을 사람으로, 같은 이름은 잇기, 시계는 HUD에서', async () => {
+  const h = fakeHost();
+  start(h.api);
+  h.chats.chat1.metadata = { dramaturg: { v: 1, read: { tag: 'Panel', time: { from: 'hud', key: '📅 🕒' }, place: { from: 'hud', key: '📍' } }, cast: [{ id: 'd:콜백', name: '콜백' }, { id: 'd:리아', name: '리아' }] } };
+  h.messages.chat1.push({ id: 'a2', role: 'assistant', content: '📅2026년 3월 14일(토)｜🕒23:50｜📍편의점\n본문\n<Panel relations="리아;친구"></Panel>' });
+  const s = await h.ask('state', { chatId: 'chat1', create: true });
+  assert.equal(s.people['c:cb'].name, '콜백');
+  assert.equal(s.people['d:콜백'], undefined, '카드 인물과 같은 이름이면 새로 안 만듦');
+  assert.equal(s.people['d:리아'].name, '리아');
+  assert.equal(s.people['d:리아'].activity, 2);
+  assert.equal(s.people['d:리아'].characterId, '');
+  assert.equal(s.clock.full, '2026-03-14 23:50');
+  assert.equal(s.clock.place, '편의점');
+  assert.equal(s.clock.dramaturg, true);
+});

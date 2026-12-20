@@ -1,7 +1,7 @@
 import {
   cleanPhone, cleanMe, cleanPerson, cleanServer, foldChat, buildView, clockNow, logAdd, logSet, threadKey, splitThread, participants,
   parseReply, buildReplyMessages, buildInjection, organizeTargets, buildOrganizeMessages, parseNotes, recentStoryText, stripBlocks,
-  hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle, storyCastOf, storyMet, metBy,
+  hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle, storyCastOf, storyMet, metBy, dramaturgOf,
   cleanTheme, buildSnsView, parseFeed, parseReactions, buildFeedMessages, buildReactMessages, snsAuthor, cleanPost,
   cleanCfg, updateCrowd, buildProactiveMessages, parseBlock, isMeName, findServer, snsCast,
   cleanBoard, cleanCPost, buildCommView, parseBoard, parseCommReactions, buildBoardMessages, buildCommReactMessages, commAuthor, commName, BOARD_PRESETS,
@@ -139,6 +139,27 @@ export function start(api) {
       const s = phone.servers.find((x) => x.id === 'group');
       for (const x of ids) if (!s.members.includes(`c:${x}`) && phone.people[`c:${x}`]) { s.members.push(`c:${x}`); changed = true; }
     }
+    if (syncDramaturg(phone, chat)) changed = true;
+    return changed;
+  };
+  // 드라마투르그가 적어 둔 만난 인물(chat.metadata.dramaturg.cast)도 사람으로(0.11):
+  // - 이름·별칭이 같은 사람(카드 인물 포함)이 있으면 새로 만들지 않는다. 자동 활동량인 스토리 인물이 「안 함」이면 「가끔」으로.
+  // - 없으면 카드 없는 스토리 인물(d:이름)로 만든다. 이미 만난 인물이라 활동 「가끔」. 목록에서 빠져도 폰에서 지우지 않는다.
+  const syncDramaturg = (phone, chat) => {
+    const d = dramaturgOf(chat);
+    if (!d?.cast.length) return false;
+    const key = (x) => String(x || '').replace(/\s+/g, '').toLowerCase();
+    let changed = false;
+    for (const name of d.cast) {
+      const k = key(name);
+      const cur = Object.values(phone.people).find((p) => [p.name, p.nick, ...(p.aliases || [])].some((x) => key(x) === k));
+      if (cur) {
+        if (cur.story && cur.actAuto && cur.activity === 0) { cur.activity = 2; changed = true; }
+        continue;
+      }
+      const p = cleanPerson({ id: `d:${name}`, name, story: true, activity: 2 });
+      if (p && !phone.people[p.id]) { phone.people[p.id] = p; changed = true; }
+    }
     return changed;
   };
   const loadPhone = async (chatId, user) => {
@@ -162,7 +183,7 @@ export function start(api) {
       await syncCast(phone, chat, user, list);
       await savePhone(phone, user);
     } else if (await syncCast(phone, chat, user, list)) await savePhone(phone, user);
-    const fold = foldChat(list);
+    const fold = foldChat(list, dramaturgOf(chat));
     const personaName = persona?.name || phone.me.name;
     const view = buildView(phone, fold, personaName);
     const clock = clockNow(fold, phone);
@@ -197,7 +218,7 @@ export function start(api) {
       statuses: c.view.statuses,
       voice: c.view.voice,
       busy: b ? [...b] : [],
-      clock: { known: c.clock.known, min: c.clock.min, label: fmtLabel(c.clock.min), full: fmtFull(c.clock.min), since: c.clock.since, sinceLabel: fmtSpan(c.clock.since), place: c.clock.place, raw: c.clock.raw, approx: !!c.clock.approx, src: c.clock.src || "", storyGroup: !!c.fold.storyGroup },
+      clock: { known: c.clock.known, min: c.clock.min, label: fmtLabel(c.clock.min), full: fmtFull(c.clock.min), since: c.clock.since, sinceLabel: fmtSpan(c.clock.since), place: c.clock.place, raw: c.clock.raw, approx: !!c.clock.approx, src: c.clock.src || "", storyGroup: !!c.fold.storyGroup, dramaturg: !!c.fold.dramaturg && !c.fold.storyGroup },
       clockLog: c.phone.clockLog.slice(-30).reverse(),
       memory: { notes: c.phone.memory.notes, pending: c.phone.msgs.filter((m) => m.seq > c.phone.memory.upto).length, at: c.phone.memory.at },
       storyBlocks: c.fold.blocks,

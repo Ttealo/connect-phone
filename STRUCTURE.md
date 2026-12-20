@@ -438,6 +438,13 @@ New on the phone (not summarized yet): 정리 전 새 소식(최대 6줄)
 
 ---
 
+### 9-1. 드라마투르그 연결 (0.11.0)
+
+- 드라마투르그가 채팅 메타데이터 `dramaturg = { v, read, cast, state }`를 쓴다. 커넥트폰은 `read`와 `cast`만 믿고, 시계·장소는 `foldChat(list, dramaturgOf(chat))`이 메시지에서 다시 읽는다(`readDramaturg`). `state`는 드라마투르그 화면용이라 쓰지 않는다.
+- `read.time`·`read.place`: `{ from: 'hud', key: '📅 🕒' }`(본문 태그 밖에서 기호 뒤 글을 ｜·| ·줄 끝까지) 또는 `{ from: 'attr', key }`(기록장 태그 `read.tag`의 칸).
+- 순서: 같은 응답에 `<connect>` 시간 → `<state_update>` 시간 → 드라마투르그 시간. `fold.dramaturg`가 참이고 스토리그룹이 아니면 본편 지시가 HUD 쪽으로 바뀐다(`buildInjection`).
+- 사람: `syncCast` 끝의 `syncDramaturg` — 같은 이름·별칭(공백·대소문자 무시)인 사람은 잇고, 없으면 `d:이름`(카드 없음, `story`, 활동 2).
+
 ## 10. 지침(프롬프트) 고쳐 쓰기
 
 모델에게 주는 지시는 **영문**이고, 내용은 한국어로 쓰라고 지시한다. 14가지(서랍 목록에는 앞에 [메신저]·[SNS]·[커뮤니티]·[웹]·[정리]가 붙는다):
