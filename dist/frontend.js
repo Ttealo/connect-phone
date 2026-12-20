@@ -1809,6 +1809,7 @@ const CSS = `
 .cp-root *{box-sizing:border-box}
 .cp-root button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .cp-root input,.cp-root textarea,.cp-root select{font:inherit;color:var(--txt);background:var(--bg3);border:1px solid #0000;border-radius:6px;padding:7px 9px;width:100%}
+.cp-root input[type=checkbox],.cp-root input[type=radio]{width:auto;flex:none;padding:0;margin:0 6px 0 0;accent-color:var(--acc)}
 .cp-root textarea{resize:vertical}
 .cp-root input:focus,.cp-root textarea:focus,.cp-root select:focus{outline:2px solid var(--acc);outline-offset:-1px}
 .cp-bar{display:flex;align-items:center;gap:6px;padding:9px 18px 5px;font-size:13px;font-weight:600;color:#fff;background:#111214;flex:0 0 auto;cursor:move;letter-spacing:.2px}
@@ -1988,7 +1989,7 @@ const CSS = `
 .cp-sv.cp-on::before{content:"";position:absolute;left:-10px;width:4px;height:36px;border-radius:0 4px 4px 0;background:#fff}
 .cp-sv .cp-dot{position:absolute;right:-2px;bottom:-2px;width:14px;height:14px;border-radius:50%;background:#f23f43;border:3px solid var(--bg3)}
 .cp-sep{width:30px;height:2px;background:var(--bg);border-radius:1px}
-.cp-list{flex:1;min-width:0;background:var(--bg2);display:flex;flex-direction:column}
+.cp-list{flex:1;min-width:0;min-height:0;background:var(--bg2);display:flex;flex-direction:column}
 .cp-lh{padding:12px 12px 10px;font-weight:700;font-size:15px;color:#f2f3f5;border-bottom:1px solid #1f2023;display:flex;align-items:center;gap:6px}
 .cp-item{display:flex;align-items:center;gap:9px;padding:7px 10px;margin:1px 6px;border-radius:6px;color:var(--mut);text-align:left;width:calc(100% - 12px)}
 .cp-item:hover{background:var(--hov);color:var(--txt)}
