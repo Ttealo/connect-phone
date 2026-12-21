@@ -482,7 +482,7 @@ export function cleanBoard(b = {}) {
   const nicks = {};
   for (const [k, v] of Object.entries(b.nicks || {}).slice(-200)) if (typeof v === 'string' && v.trim()) nicks[str(k, 80)] = str(v, 30).trim();
   return {
-    id: str(b.id, 40) || rid('b'), name, anon: !!b.anon, adult: !!b.adult, topic: str(b.topic, 600), myNick: str(b.myNick, 30).trim(),
+    id: str(b.id, 40) || rid('b'), name, role: PACK_ROLES.includes(b.role) ? b.role : '', anon: !!b.anon, adult: !!b.adult, topic: str(b.topic, 600), myNick: str(b.myNick, 30).trim(),
     reveal: !!b.reveal, auto: b.auto !== false, color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : colorOf(name),
     nicks, at: Number.isFinite(b.at) ? b.at : null, count: clampInt(b.count, 0, 1e9, 0),
     crowd: (Array.isArray(b.crowd) ? b.crowd : []).filter((k) => k && typeof k.name === 'string' && k.name.trim()).map((k) => ({ name: str(k.name, 30).trim(), last: clampInt(k.last, 0, 1e9, 0), n: clampInt(k.n, 0, 1e9, 1) })).slice(-40),
@@ -542,6 +542,7 @@ export function cleanPhone(raw, chatId = '') {
     flow: cleanFlow(r.flow),
     story: cleanStory(r.story),
     world: cleanWorld(r.world),
+    pack: cleanPack(r.pack),
     notifs: (Array.isArray(r.notifs) ? r.notifs : []).filter((n) => n && typeof n.text === 'string').map(cleanNotif).slice(-60),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
     seq,
@@ -731,6 +732,26 @@ Otherwise write only these lines, in Korean, nothing else:
 
 - Use names and details the story already has (places, orders, guilds, institutions) when they fit. Don't invent big new lore.
 - Keep each line under 120 Korean characters.`,
+  pack: `You tailor a phone add-on to one role-play story. The phone has a messenger (DMs, servers with channels), text messages, an SNS feed, community boards, web search/pages and news. Fixed generation instructions already exist for each; you write short extra guidance for THIS story's world, and three community boards.
+{{guide}}
+
+Write only these blocks, in Korean, nothing else. Each guidance block is 2-5 short lines that follow its tag line:
+[메신저]
+how people here message each other: register, length, what they talk about, who uses it, costs or limits, what they never say this way
+[SNS]
+what gets shared publicly: typical posts, who posts, what a picture or a like is, the mood
+[커뮤니티]
+how the boards feel: regulars, slang, recurring topics, fights, how anonymity works here
+[웹]
+what searching and opening a "page" give here: kinds of sources and their tone
+[뉴스]
+where news comes from and its sections, outlets and style
+[게시판 일반] board name | topic and mood (nickname board, 1-2 sentences)
+[게시판 익명] board name | topic and mood (anonymous board, 1-2 sentences)
+[게시판 성인] board name | topic and mood (anonymous adult 19+ board: romance, drinking, night life, gossip; everyone in it is an adult; 1-2 sentences)
+
+- Fit the world, era, places and institutions of the story (use names it already has). A modern world gets modern guidance tuned to its city, school, workplace or scene.
+- Board names short (2-10 Korean characters). Each guidance line under 100 Korean characters.`,
   inject: `Rules:
 - The scene continues from the "Now" time and place above. Don't skip time that passed on the phone.
 - Each phone conversation is known only to those in it. Anyone absent doesn't know its content.
@@ -759,6 +780,7 @@ export const PROMPT_INFO = {
   flow: { label: '폰 흐름 정리(SNS·커뮤니티·웹·뉴스 줄거리)', vars: { owner: '폰 주인' } },
   story: { label: '본편 기억 정리(세계·줄거리)', vars: { owner: '주인공(페르소나)' } },
   world: { label: '세계관 보정 만들기(채팅마다 처음 한 번)', vars: {} },
+  pack: { label: '맞춤 지침·게시판 만들기(채팅마다 처음 한 번)', vars: { guide: '세계관 보정(현대면 그 표시)' } },
   inject: { label: '본편에 넣는 규칙', vars: {} },
   voice: { label: '인물 말투 지침(메신저·SNS·커뮤니티에 붙음)', vars: {} },
 };
@@ -784,7 +806,7 @@ export const KINDS = {
   sns: { label: 'SNS', keys: ['feed', 'snsReact'], voice: true },
   comm: { label: '커뮤니티', keys: ['board', 'commReact'], voice: true },
   web: { label: '웹', keys: ['search', 'page', 'news'], voice: false },
-  memo: { label: '정리', keys: ['organize', 'flow', 'story', 'world'], voice: false },
+  memo: { label: '정리', keys: ['organize', 'flow', 'story', 'world', 'pack'], voice: false },
 };
 export const KIND_IDS = Object.keys(KINDS);
 export const kindOf = (promptKey) => KIND_IDS.find((k) => KINDS[k].keys.includes(promptKey)) || '';
@@ -831,9 +853,10 @@ export function presetText(picks, blocks, kind, { owner = '', names = '' } = {})
   return out.length ? `[Guidance picked from the main-story preset — if it conflicts with the output format above, the format above wins]\n${out.join('\n\n')}` : '';
 }
 // system 끝에 붙일 글: 말투 지침(메신저·SNS·커뮤니티) → 고른 프리셋 블록 → 종류별 더할 지침 → 한국어 자연화
-export function systemExtras({ kind, prompts, preset = '', extra = '', korean = false, world = '' } = {}) {
+export function systemExtras({ kind, prompts, preset = '', extra = '', korean = false, world = '', note = '' } = {}) {
   return [
     world,
+    note,
     KINDS[kind]?.voice ? fillPrompt('voice', {}, prompts) : '',
     preset,
     extra && extra.trim() ? `[Extra guidance for ${KINDS[kind]?.label || kind}]\n${extra.trim()}` : '',
@@ -974,20 +997,72 @@ export function worldBlock(w) {
 Everything in these instructions that says phone, messenger, DM, channel, text message, SNS, feed, community, board, web, search, page, news, photo or like means its in-world equivalent below. Write every message, post, comment, search result, page and headline as something that exists in this world: its objects, institutions, slang and limits. People never mention smartphones, the internet, apps or other things this world doesn't have. The output format lines (DM, 문자, 채널, SNS, [글 …], [사진], [좋아요], [추천], [결과], [페이지], [뉴스 …]) stay exactly as specified — only their meaning changes.
 ${w.text.trim()}`;
 }
+// ══════════ 맞춤 지침·게시판(0.13.0): 채팅마다 처음 한 번, 앱별 더할 지침 + 세계에 맞춘 게시판 셋 ══════════
+export const PACK_APPS = { msg: '메신저', sns: 'SNS', comm: '커뮤니티', web: '웹', news: '뉴스' };
+export const PACK_ROLES = ['general', 'anon', 'adult'];
+const PACK_ROLE_TAG = { general: '일반', anon: '익명', adult: '성인' };
+export const PACK_BOARD = { general: { anon: false, adult: false }, anon: { anon: true, adult: false }, adult: { anon: true, adult: true } };
+export function cleanPack(x) {
+  const r = x && typeof x === 'object' ? x : {};
+  const notes = Object.fromEntries(Object.keys(PACK_APPS).map((k) => [k, str(r.notes?.[k], 900).replace(/\r\n/g, '\n').trim()]));
+  const boards = Object.fromEntries(PACK_ROLES.map((k) => [k, { name: str(r.boards?.[k]?.name, 30).trim(), topic: str(r.boards?.[k]?.topic, 600).trim() }]));
+  return { notes, boards, src: ['auto', 'edit'].includes(r.src) ? r.src : '', at: Number(r.at) || 0, tried: r.tried === true };
+}
+// 모델 답(또는 서랍 글) → 앱별 지침·게시판. 태그 줄 다음 줄들이 그 앱 지침
+export function parsePack(raw) {
+  const t = String(raw || '').replace(/```[a-z]*\n?|```/g, '').replace(/\r\n/g, '\n');
+  const byTag = Object.fromEntries(Object.entries(PACK_APPS).map(([k, v]) => [v, k]));
+  const notes = {}; const boards = {};
+  let cur = '';
+  for (const line of t.split('\n')) {
+    const l = line.trim();
+    const bm = l.match(/^\[게시판\s*(일반|익명|성인)\]\s*(.+)$/);
+    if (bm) { const role = PACK_ROLES.find((k) => PACK_ROLE_TAG[k] === bm[1]); const [name, ...rest] = bm[2].split('|'); boards[role] = { name: name.trim().replace(/^「|」$/g, ''), topic: rest.join('|').trim() }; cur = ''; continue; }
+    const tm = l.match(/^\[([^\]]{1,8})\]\s*(.*)$/);
+    if (tm && byTag[tm[1]]) { cur = byTag[tm[1]]; notes[cur] = tm[2] ? [tm[2]] : []; continue; }
+    if (tm) { cur = ''; continue; }
+    if (cur && l) notes[cur].push(l.replace(/^[-*•]\s*/, '- '));
+  }
+  const p = cleanPack({ notes: Object.fromEntries(Object.entries(notes).map(([k, a]) => [k, a.join('\n')])), boards });
+  return { ...p, ok: Object.values(p.notes).filter(Boolean).length >= 3 };
+}
+// 서랍에 보이는 글(parsePack으로 다시 읽힘)
+export function packText(p) {
+  const x = cleanPack(p);
+  return [
+    ...Object.entries(PACK_APPS).map(([k, v]) => `[${v}]\n${x.notes[k]}`),
+    ...PACK_ROLES.map((k) => `[게시판 ${PACK_ROLE_TAG[k]}] ${x.boards[k].name}${x.boards[k].topic ? ` | ${x.boards[k].topic}` : ''}`),
+  ].join('\n').trim();
+}
+// 생성 system에 붙일 앱 지침. app = msg·sns·comm·web·news
+export function packNote(p, app) {
+  const n = p?.notes?.[app];
+  return n && n.trim() ? `[This story's guidance — ${PACK_APPS[app]}]\n${n.trim()}` : '';
+}
+export function buildPackMessages({ world = null, src = '', prompts } = {}) {
+  const guide = world?.modern ? '[World] modern (smartphones and the internet as in real life).' : world?.text ? `[World guide — what the phone and apps are here]\n${world.text}` : '';
+  return [
+    { role: 'system', content: fillPrompt('pack', { guide }, prompts) },
+    { role: 'user', content: `${src}\n\nWrite the blocks now.`.trim() },
+  ];
+}
 // 세계관 보정 만들기: 채팅 이름·주연 카드·페르소나·켜진 로어북·첫 장면과 최근 장면
 const cutW = (t, n) => { const x = String(t || '').trim(); return x.length > n ? `${x.slice(0, n)}…` : x; };
-export function buildWorldMessages({ chatName = '', cards = [], persona = null, world = [], scenes = '', story = null, prompts } = {}) {
-  const parts = [
+export function worldSourceText({ chatName = '', cards = [], persona = null, world = [], scenes = '', story = null } = {}) {
+  return [
     chatName ? `[Chat] ${chatName}` : '',
     ...cards.slice(0, 3).map((c) => `[Character card — ${c.name}]\n${cutW(c.text, 2500)}`),
     persona?.text ? `[The protagonist — ${persona.name}]\n${cutW(persona.text, 1000)}` : '',
     world.length ? `[World notes (lorebook)]\n${world.slice(0, 8).map((e) => `- ${e.name ? `${e.name}: ` : ''}${cutW(e.content, 600)}`).join('\n')}` : '',
     story?.world?.length ? `[World so far]\n${story.world.map((l) => `- ${l}`).join('\n')}` : '',
     scenes ? `[Scenes]\n${cutW(scenes, 3500)}` : '',
-  ].filter(Boolean);
+  ].filter(Boolean).join('\n\n');
+}
+export function buildWorldMessages({ prompts, ...src } = {}) {
+  const text = worldSourceText(src);
   return [
     { role: 'system', content: fillPrompt('world', {}, prompts) },
-    { role: 'user', content: `${parts.join('\n\n') || '(no setting given — judge it as a modern world)'}\n\nWrite the lines now.` },
+    { role: 'user', content: `${text || '(no setting given — judge it as a modern world)'}\n\nWrite the lines now.` },
   ];
 }
 
@@ -3601,7 +3676,22 @@ export function setup(ctx) {
           el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('world') ? '만드는 중…' : '다시 만들기', disabled: D.busy || jobOn('world'), title: '캐릭터 카드·페르소나·켜진 로어북·첫 장면과 최근 장면을 읽어 새로 만듦(모델 1회)', onclick: () => dact(async () => { D.guideText = null; const r = await ask('worldMake', { chatId: S.chatId }, 180000); if (r.state) S.d = r.state; drawer.flash(r.result?.modern ? '현대 세계로 판단했어요(바꿀 것 없음).' : `세계관 보정을 만들었어요(${r.result?.lines || 0}줄).`); }) }),
           el('button', { class: 'cp-dbtn', type: 'button', text: '현대로(끄기)', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveWorld', { chatId: S.chatId, text: '', modern: true }); D.guideText = null; }, '세계관 보정 끔') }),
         ]));
-        box.append(el('div', { class: 'cp-hint', text: '처음 이 채팅에 폰을 연결할 때 한 번 저절로 만들어요(모델 1회). 그 뒤로는 여기 적힌 것을 답장·SNS·커뮤니티·웹·뉴스와 본편에 넣는 글에 계속 써요. 줄 머리([기기]·[메신저]·[커뮤니티]…)는 그대로 두고 뒤를 고치면 돼요.' }));
+        box.append(el('div', { class: 'cp-hint', text: '처음 이 채팅에 폰을 연결할 때 한 번 저절로 만들어요(모델 1회, 이어서 맞춤 지침·게시판 1회). 그 뒤로는 여기 적힌 것을 답장·SNS·커뮤니티·웹·뉴스와 본편에 넣는 글에 계속 써요. 줄 머리([기기]·[메신저]·[커뮤니티]…)는 그대로 두고 뒤를 고치면 돼요.' }));
+        // 맞춤 지침·게시판(0.13.0): 앱별로 더할 지침 + 세계에 맞춘 게시판 셋. 처음 한 번 만들고 그 뒤엔 이것만 쓴다
+        const pk = d.pack || { notes: {}, boards: {}, src: '', at: 0, tried: false };
+        const pkHas = Object.values(pk.notes || {}).some(Boolean);
+        const pState = jobOn('pack') ? '만드는 중…' : pkHas ? (pk.src === 'edit' ? '직접 고친 것을 씀' : '자동으로 만든 것을 씀') : pk.tried ? '만들지 못함 — [다시 만들기]' : '아직 없음';
+        box.append(el('h4', { text: `맞춤 지침·게시판 — 메신저·SNS·커뮤니티·웹·뉴스에 더할 이 세계의 지침과 게시판 셋 · ${pState}` }));
+        const pkText = () => {
+          const N = { msg: '메신저', sns: 'SNS', comm: '커뮤니티', web: '웹', news: '뉴스' }; const R = { general: '일반', anon: '익명', adult: '성인' };
+          return [...Object.entries(N).map(([k, v]) => `[${v}]\n${pk.notes?.[k] || ''}`), ...Object.entries(R).map(([k, v]) => `[게시판 ${v}] ${pk.boards?.[k]?.name || ''}${pk.boards?.[k]?.topic ? ` | ${pk.boards[k].topic}` : ''}`)].join('\n');
+        };
+        const kTa = el('textarea', { rows: 12, placeholder: '[메신저]\n- 전언은 짧고 격식 있게…\n[커뮤니티]\n- …\n[게시판 일반] 길드 게시판 | 의뢰·소문·잡담\n[게시판 익명] 가면 게시판 | …\n[게시판 성인] 밤의 주점 | …', value: D.packText ?? (pkHas || pk.boards?.general?.name ? pkText() : ''), oninput: (e) => { D.packText = e.target.value; } });
+        box.append(kTa, el('div', { class: 'cp-row' }, [
+          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('savePack', { chatId: S.chatId, text: kTa.value }); D.packText = null; }, '맞춤 지침 저장') }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('pack') ? '만드는 중…' : '다시 만들기', disabled: D.busy || jobOn('pack'), title: '세계관 보정과 카드·로어북·장면을 읽어 앱별 지침과 게시판 셋을 새로 만듦(모델 1회)', onclick: () => dact(async () => { D.packText = null; const r = await ask('packMake', { chatId: S.chatId }, 180000); if (r.state) S.d = r.state; drawer.flash(`맞춤 지침 ${r.result?.notes || 0}개${r.result?.boards ? `, 게시판 ${r.result.boards}개 새로` : ''} 만들었어요.`); }) }),
+        ]));
+        box.append(el('div', { class: 'cp-hint', text: '세계관 보정 다음에 한 번 저절로 만들어요(모델 1회). [메신저]…[뉴스] 아래 줄은 그 앱의 모든 생성에 더해져요. [게시판 일반·익명·성인]은 커뮤니티에 그 이름으로 게시판을 만들고, 저장하거나 다시 만들면 그 세 게시판의 이름·주제만 바뀌어요(글은 그대로, 직접 만든 게시판은 건드리지 않음). 게시판을 지우면 다시 만들 때 새로 생겨요.' }));
         box.append(el('h4', { text: `본편 기억 — 폰 안 생성(SNS·답장·선톡)이 참고 ${st.at ? `· 그 뒤 본편 ${st.behind}개` : '· 아직 정리 전'}` }));
         const wTa = el('textarea', { rows: 5, placeholder: '세계(한 줄에 하나)', value: D.worldText ?? lines(st.world), oninput: (e) => { D.worldText = e.target.value; } });
         const pTa = el('textarea', { rows: 7, placeholder: '줄거리(한 줄에 하나)', value: D.plotText ?? lines(st.plot), oninput: (e) => { D.plotText = e.target.value; } });
@@ -3636,8 +3726,8 @@ export function setup(ctx) {
           num('recentLimit', '본편에 원문으로 넣을 최근 폰 메시지 수', 5, 120),
           hint('본편 응답을 만들 때, 아직 기억으로 정리 안 된 폰 메시지 중 최근 몇 통을 원문 그대로 넣을지. 많을수록 본편이 폰 대화를 자세히 알지만 프롬프트가 길어져요.'),
           el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [auto, '폰 메시지가 쌓이면 자동으로 기억 정리']),
-          el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [wAuto, '처음 연결한 채팅에서 세계관 보정 자동으로 만들기(모델 1회)']),
-          hint('판타지·디젤펑크처럼 현대가 아닌 세계면 폰·메신저·SNS·커뮤니티·웹·뉴스를 그 세계의 물건으로 바꿔 쓰도록 채팅마다 한 번 정해 둬요. 끄면 서랍 「세계관 보정」에서 직접 쓰거나 [다시 만들기]를 눌러요.'),
+          el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [wAuto, '처음 연결한 채팅에서 세계관 보정·맞춤 지침·게시판 자동으로 만들기(모델 2회)']),
+          hint('판타지·디젤펑크처럼 현대가 아닌 세계면 폰·메신저·SNS·커뮤니티·웹·뉴스를 그 세계의 물건으로 바꿔 쓰도록 채팅마다 한 번 정해 둬요. 이어서 앱별 맞춤 지침과 세계에 맞춘 게시판 셋(일반·익명·성인 익명)도 만들어요. 끄면 서랍 「세계관 보정」에서 직접 쓰거나 [다시 만들기]를 눌러요.'),
           num('organizeAt', '자동 정리 기준(정리 안 된 메시지 수)', 10, 200),
           hint('정리 안 된 폰 메시지가 이만큼 쌓이면 최근 8통만 남기고 나머지를 「폰 기억」 줄로 줄여요(모델 1회).'),
           num('sendMinutes', '내가 메시지 1통 보낼 때 흐르는 분', 0, 30),

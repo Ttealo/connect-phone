@@ -812,37 +812,52 @@ test('드라마투르그 상태(0.11): 만난 인물을 사람으로, 같은 이
   assert.equal(s.clock.dramaturg, true);
 });
 
+const PACK = '[메신저]\n- 전언은 짧고 격식 있게\n[SNS]\n- 광장 석판에 근황\n[커뮤니티]\n- 길드원 은어\n[웹]\n- 도서관 색인\n[뉴스]\n- 왕국 소식지\n[게시판 일반] 길드 게시판 | 의뢰·소문\n[게시판 익명] 가면 게시판 | 익명 고민\n[게시판 성인] 밤의 주점 | 술과 연애';
 test('세계관 보정: 처음 연결할 때 한 번만 만들고, 그 뒤 생성·본편 글에 쓴다. 고치기·현대로', async () => {
-  const h = fakeHost({ worldAuto: true, replies: ['[세계] 검과 마법\n[기기] 통신 수정 — 마력 수정판\n[메신저] 전언 — 짧은 글\n[커뮤니티] 길드 게시판 — 게시판', '[+1] 콜백: 왔냐'] });
+  const h = fakeHost({ worldAuto: true, replies: ['[세계] 검과 마법\n[기기] 통신 수정 — 마력 수정판\n[메신저] 전언 — 짧은 글\n[커뮤니티] 길드 게시판 — 게시판', PACK, '[+1] 콜백: 왔냐'] });
   start(h.api);
   await h.ask('state', { chatId: 'chat1', create: true });
   for (let i = 0; i < 200 && !h.files.get('user1|chats/chat1.json')?.world?.text; i++) await new Promise((x) => setTimeout(x, 5));
-  assert.equal(h.calls.length, 1, '만들기 1회');
+  for (let i = 0; i < 200 && !h.files.get('user1|chats/chat1.json')?.pack?.notes?.msg; i++) await new Promise((x) => setTimeout(x, 5));
+  assert.equal(h.calls.length, 2, '보정 1회 + 맞춤 지침 1회');
   assert.match(h.calls[0].messages[0].content, /what "the phone" and its apps are inside that world/);
-  assert.equal(h.files.get('user1|chats/chat1.json').world.src, 'auto');
+  assert.match(h.calls[1].messages[0].content, /three community boards[\s\S]*\[기기\] 통신 수정/, '맞춤 지침은 보정을 읽고 만듦');
+  const ph = h.files.get('user1|chats/chat1.json');
+  assert.equal(ph.world.src, 'auto');
+  assert.equal(ph.pack.notes.msg, '- 전언은 짧고 격식 있게');
+  assert.deepEqual(ph.comm.boards.map((b) => [b.name, b.role, b.anon, b.adult]), [['길드 게시판', 'general', false, false], ['가면 게시판', 'anon', true, false], ['밤의 주점', 'adult', true, true]]);
+  assert.match(ph.comm.boards[2].topic, /모두 성인/);
   // 다시 열어도 또 부르지 않음
   await h.ask('state', { chatId: 'chat1' });
   await new Promise((x) => setTimeout(x, 30));
-  assert.equal(h.calls.length, 1);
-  // 답장 생성 system에 보정이 붙음
+  assert.equal(h.calls.length, 2);
+  // 답장 생성 system에 보정과 메신저 맞춤 지침이 붙음(SNS 지침은 안 붙음)
   await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
-  for (let i = 0; i < 200 && h.calls.length < 2; i++) await new Promise((x) => setTimeout(x, 5));
-  assert.match(h.calls[1].messages[0].content, /\[기기\] 통신 수정/);
+  for (let i = 0; i < 200 && h.calls.length < 3; i++) await new Promise((x) => setTimeout(x, 5));
+  assert.match(h.calls[2].messages[0].content, /\[기기\] 통신 수정/);
+  assert.match(h.calls[2].messages[0].content, /guidance — 메신저\]\n- 전언은 짧고 격식 있게/);
+  assert.doesNotMatch(h.calls[2].messages[0].content, /광장 석판/);
+  // 맞춤 지침 고쳐 저장 → 같은 역할 게시판 이름만 바뀌고 새로 늘지 않음
+  const sp = await h.ask('savePack', { chatId: 'chat1', text: PACK.replace('길드 게시판 |', '모험가 게시판 |') });
+  assert.equal(sp.pack.src, 'edit');
+  assert.deepEqual(h.files.get('user1|chats/chat1.json').comm.boards.map((b) => b.name), ['모험가 게시판', '가면 게시판', '밤의 주점']);
   // 고쳐 저장 → src edit, 비우거나 현대로 → modern
   let s = await h.ask('saveWorld', { chatId: 'chat1', text: '[기기] 무선 전신기 — 진공관 수화기' });
   assert.deepEqual([s.world.src, s.world.modern], ['edit', false]);
   s = await h.ask('saveWorld', { chatId: 'chat1', text: '', modern: true });
   assert.equal(s.world.modern, true);
   await new Promise((x) => setTimeout(x, 30));
-  assert.equal(h.calls.length, 2, '현대로 바꿔도 다시 만들지 않음');
+  assert.equal(h.calls.length, 3, '현대로 바꿔도 다시 만들지 않음');
 });
 
 test('세계관 화면: 꾸미기를 고른 적 없으면 보정이 스타일을 고르고, 직접 고른 폰은 그대로', async () => {
   const guide = '[세계] 검과 마법\n[기기] 통신 수정 — 마력 수정판\n[메신저] 전언 — 짧은 글\n[화면] 판타지';
-  const h = fakeHost({ worldAuto: true, replies: [guide, guide] });
+  const h = fakeHost({ worldAuto: true, replies: [guide, PACK, guide] });
   start(h.api);
   await h.ask('state', { chatId: 'chat1', create: true });
-  for (let i = 0; i < 200 && !h.files.get('user1|chats/chat1.json')?.world?.text; i++) await new Promise((x) => setTimeout(x, 5));
+  for (let i = 0; i < 200 && !h.files.get('user1|chats/chat1.json')?.pack?.tried; i++) await new Promise((x) => setTimeout(x, 5));
+  for (let i = 0; i < 200 && h.calls.length < 2; i++) await new Promise((x) => setTimeout(x, 5));
+  await new Promise((x) => setTimeout(x, 20));
   assert.equal(h.files.get('user1|chats/chat1.json').theme.style, 'fantasy');
   // 직접 고르면 user 표시, 다시 만들어도 바뀌지 않음
   await h.ask('saveTheme', { chatId: 'chat1', theme: { style: 'diesel' } });

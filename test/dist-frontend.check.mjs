@@ -289,8 +289,9 @@ ok(/본편 기억\(폰 안 생성에 쓰는 세계·줄거리\)/.test(text()) &&
 click('.cp-chip', '20메시지'); await wait(60);
 ok([...root().querySelectorAll('.cp-chip.cp-on')].some((b) => b.textContent === '20메시지'), '설정: 본편 기억 주기 바꾸기');
 // 서랍: 본편 기억·폰 흐름 칸
-ok(/본편 기억 — 폰 안 생성/.test(tabRoot.textContent) && /폰 흐름 \(0줄\)/.test(tabRoot.textContent) && tabRoot.querySelectorAll('textarea:not([data-f])').length === 6, '서랍: 본편 기억·폰 흐름 고치기 칸');
+ok(/본편 기억 — 폰 안 생성/.test(tabRoot.textContent) && /폰 흐름 \(0줄\)/.test(tabRoot.textContent) && tabRoot.querySelectorAll('textarea:not([data-f])').length === 7, '서랍: 본편 기억·폰 흐름 고치기 칸');
 ok(/세계관 보정 — 이 세계에서 폰·메신저/.test(tabRoot.textContent) && [...tabRoot.querySelectorAll('button')].some((b) => b.textContent === '다시 만들기') && [...tabRoot.querySelectorAll('button')].some((b) => b.textContent === '현대로(끄기)'), '서랍: 세계관 보정 칸·다시 만들기·현대로');
+ok(/맞춤 지침·게시판 — /.test(tabRoot.textContent) && [...tabRoot.querySelectorAll('button')].filter((b) => b.textContent === '다시 만들기').length === 2, '서랍: 맞춤 지침·게시판 칸·다시 만들기');
 // 폰을 끄면(본편으로) 정리 전 소식을 한 번 정리
 asked.length = 0;
 actionClick(); await wait(60);
@@ -301,7 +302,7 @@ ok(!asked.includes('recap'), '폰 켜기: 정리 요청 없음');
 // 서랍: 지침 고쳐 쓰기·되돌리기
 await wait(60);
 const dsel = () => [...tabRoot.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'reply'));
-ok(dsel() && dsel().options.length === 15 && /You play the people inside a phone messenger/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 지침 목록·영문 기본값');
+ok(dsel() && dsel().options.length === 16 && /You play the people inside a phone messenger/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 지침 목록·영문 기본값');
 const dsel2 = dsel(); for (const o of dsel2.options) { if (o.selected) o.removeAttribute('selected'); if (o.value === 'flow') o.setAttribute('selected', ''); } dsel2.dispatchEvent(new window.Event('change'));
 await wait(30);
 let pta = [...tabRoot.querySelectorAll('textarea')].at(-1);

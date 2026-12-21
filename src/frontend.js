@@ -1803,7 +1803,22 @@ export function setup(ctx) {
           el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('world') ? '만드는 중…' : '다시 만들기', disabled: D.busy || jobOn('world'), title: '캐릭터 카드·페르소나·켜진 로어북·첫 장면과 최근 장면을 읽어 새로 만듦(모델 1회)', onclick: () => dact(async () => { D.guideText = null; const r = await ask('worldMake', { chatId: S.chatId }, 180000); if (r.state) S.d = r.state; drawer.flash(r.result?.modern ? '현대 세계로 판단했어요(바꿀 것 없음).' : `세계관 보정을 만들었어요(${r.result?.lines || 0}줄).`); }) }),
           el('button', { class: 'cp-dbtn', type: 'button', text: '현대로(끄기)', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveWorld', { chatId: S.chatId, text: '', modern: true }); D.guideText = null; }, '세계관 보정 끔') }),
         ]));
-        box.append(el('div', { class: 'cp-hint', text: '처음 이 채팅에 폰을 연결할 때 한 번 저절로 만들어요(모델 1회). 그 뒤로는 여기 적힌 것을 답장·SNS·커뮤니티·웹·뉴스와 본편에 넣는 글에 계속 써요. 줄 머리([기기]·[메신저]·[커뮤니티]…)는 그대로 두고 뒤를 고치면 돼요.' }));
+        box.append(el('div', { class: 'cp-hint', text: '처음 이 채팅에 폰을 연결할 때 한 번 저절로 만들어요(모델 1회, 이어서 맞춤 지침·게시판 1회). 그 뒤로는 여기 적힌 것을 답장·SNS·커뮤니티·웹·뉴스와 본편에 넣는 글에 계속 써요. 줄 머리([기기]·[메신저]·[커뮤니티]…)는 그대로 두고 뒤를 고치면 돼요.' }));
+        // 맞춤 지침·게시판(0.13.0): 앱별로 더할 지침 + 세계에 맞춘 게시판 셋. 처음 한 번 만들고 그 뒤엔 이것만 쓴다
+        const pk = d.pack || { notes: {}, boards: {}, src: '', at: 0, tried: false };
+        const pkHas = Object.values(pk.notes || {}).some(Boolean);
+        const pState = jobOn('pack') ? '만드는 중…' : pkHas ? (pk.src === 'edit' ? '직접 고친 것을 씀' : '자동으로 만든 것을 씀') : pk.tried ? '만들지 못함 — [다시 만들기]' : '아직 없음';
+        box.append(el('h4', { text: `맞춤 지침·게시판 — 메신저·SNS·커뮤니티·웹·뉴스에 더할 이 세계의 지침과 게시판 셋 · ${pState}` }));
+        const pkText = () => {
+          const N = { msg: '메신저', sns: 'SNS', comm: '커뮤니티', web: '웹', news: '뉴스' }; const R = { general: '일반', anon: '익명', adult: '성인' };
+          return [...Object.entries(N).map(([k, v]) => `[${v}]\n${pk.notes?.[k] || ''}`), ...Object.entries(R).map(([k, v]) => `[게시판 ${v}] ${pk.boards?.[k]?.name || ''}${pk.boards?.[k]?.topic ? ` | ${pk.boards[k].topic}` : ''}`)].join('\n');
+        };
+        const kTa = el('textarea', { rows: 12, placeholder: '[메신저]\n- 전언은 짧고 격식 있게…\n[커뮤니티]\n- …\n[게시판 일반] 길드 게시판 | 의뢰·소문·잡담\n[게시판 익명] 가면 게시판 | …\n[게시판 성인] 밤의 주점 | …', value: D.packText ?? (pkHas || pk.boards?.general?.name ? pkText() : ''), oninput: (e) => { D.packText = e.target.value; } });
+        box.append(kTa, el('div', { class: 'cp-row' }, [
+          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('savePack', { chatId: S.chatId, text: kTa.value }); D.packText = null; }, '맞춤 지침 저장') }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('pack') ? '만드는 중…' : '다시 만들기', disabled: D.busy || jobOn('pack'), title: '세계관 보정과 카드·로어북·장면을 읽어 앱별 지침과 게시판 셋을 새로 만듦(모델 1회)', onclick: () => dact(async () => { D.packText = null; const r = await ask('packMake', { chatId: S.chatId }, 180000); if (r.state) S.d = r.state; drawer.flash(`맞춤 지침 ${r.result?.notes || 0}개${r.result?.boards ? `, 게시판 ${r.result.boards}개 새로` : ''} 만들었어요.`); }) }),
+        ]));
+        box.append(el('div', { class: 'cp-hint', text: '세계관 보정 다음에 한 번 저절로 만들어요(모델 1회). [메신저]…[뉴스] 아래 줄은 그 앱의 모든 생성에 더해져요. [게시판 일반·익명·성인]은 커뮤니티에 그 이름으로 게시판을 만들고, 저장하거나 다시 만들면 그 세 게시판의 이름·주제만 바뀌어요(글은 그대로, 직접 만든 게시판은 건드리지 않음). 게시판을 지우면 다시 만들 때 새로 생겨요.' }));
         box.append(el('h4', { text: `본편 기억 — 폰 안 생성(SNS·답장·선톡)이 참고 ${st.at ? `· 그 뒤 본편 ${st.behind}개` : '· 아직 정리 전'}` }));
         const wTa = el('textarea', { rows: 5, placeholder: '세계(한 줄에 하나)', value: D.worldText ?? lines(st.world), oninput: (e) => { D.worldText = e.target.value; } });
         const pTa = el('textarea', { rows: 7, placeholder: '줄거리(한 줄에 하나)', value: D.plotText ?? lines(st.plot), oninput: (e) => { D.plotText = e.target.value; } });
@@ -1838,8 +1853,8 @@ export function setup(ctx) {
           num('recentLimit', '본편에 원문으로 넣을 최근 폰 메시지 수', 5, 120),
           hint('본편 응답을 만들 때, 아직 기억으로 정리 안 된 폰 메시지 중 최근 몇 통을 원문 그대로 넣을지. 많을수록 본편이 폰 대화를 자세히 알지만 프롬프트가 길어져요.'),
           el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [auto, '폰 메시지가 쌓이면 자동으로 기억 정리']),
-          el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [wAuto, '처음 연결한 채팅에서 세계관 보정 자동으로 만들기(모델 1회)']),
-          hint('판타지·디젤펑크처럼 현대가 아닌 세계면 폰·메신저·SNS·커뮤니티·웹·뉴스를 그 세계의 물건으로 바꿔 쓰도록 채팅마다 한 번 정해 둬요. 끄면 서랍 「세계관 보정」에서 직접 쓰거나 [다시 만들기]를 눌러요.'),
+          el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [wAuto, '처음 연결한 채팅에서 세계관 보정·맞춤 지침·게시판 자동으로 만들기(모델 2회)']),
+          hint('판타지·디젤펑크처럼 현대가 아닌 세계면 폰·메신저·SNS·커뮤니티·웹·뉴스를 그 세계의 물건으로 바꿔 쓰도록 채팅마다 한 번 정해 둬요. 이어서 앱별 맞춤 지침과 세계에 맞춘 게시판 셋(일반·익명·성인 익명)도 만들어요. 끄면 서랍 「세계관 보정」에서 직접 쓰거나 [다시 만들기]를 눌러요.'),
           num('organizeAt', '자동 정리 기준(정리 안 된 메시지 수)', 10, 200),
           hint('정리 안 된 폰 메시지가 이만큼 쌓이면 최근 8통만 남기고 나머지를 「폰 기억」 줄로 줄여요(모델 1회).'),
           num('sendMinutes', '내가 메시지 1통 보낼 때 흐르는 분', 0, 30),

@@ -6,7 +6,7 @@ import {
   buildView, threadKey, parseReply, buildInjection, organizeTargets, parseNotes, blockSummary, cleanServer,
   addLog, stripLog, renderLog, hasLog, cleanMe, cleanPerson, threadLines, buildReplyMessages,
   dramaturgOf, readDramaturg,
-  cleanWorld, parseWorldGuide, worldBlock, worldDevice, buildWorldMessages, cleanTheme,
+  cleanWorld, parseWorldGuide, worldBlock, worldDevice, buildWorldMessages, cleanTheme, parsePack, packText, packNote, cleanBoard,
 } from '../src/core.js';
 
 test('이야기 시각 읽기', () => {
@@ -495,4 +495,21 @@ test('세계관 화면: [화면] 줄로 스타일 고르기, 테마 스타일 �
   for (const st of ['fantasy', 'diesel', 'scifi', 'eastern']) assert.equal(cleanTheme({ style: st }).style, st);
   assert.equal(cleanTheme({ style: 'nope' }).style, 'glossy');
   assert.deepEqual([cleanTheme({}).user, cleanTheme({ user: true }).user], [false, true]);
+});
+
+test('맞춤 지침: 태그 아래 여러 줄 읽기, 게시판 셋, 서랍 글 왕복, 앱별 붙이기', () => {
+  const raw = '```\n[메신저]\n전언은 짧게\n- 존댓말\n[SNS] 광장 석판\n[커뮤니티]\n- 은어\n[게시판 일반] 「길드 게시판」 | 의뢰·소문\n[게시판 성인] 밤의 주점 | 술 | 연애\n[모르는 태그]\n무시됨\n```';
+  const p = parsePack(raw);
+  assert.equal(p.ok, true);
+  assert.equal(p.notes.msg, '전언은 짧게\n- 존댓말');
+  assert.equal(p.notes.sns, '광장 석판');
+  assert.equal(p.notes.web, '');
+  assert.deepEqual(p.boards.general, { name: '길드 게시판', topic: '의뢰·소문' });
+  assert.deepEqual(p.boards.adult, { name: '밤의 주점', topic: '술 | 연애' });
+  assert.deepEqual(parsePack(packText(p)).notes, p.notes, '서랍 글로 바꿨다 다시 읽어도 같음');
+  assert.equal(parsePack('[메신저]\n하나').ok, false, '앱 지침이 셋 미만이면 실패');
+  assert.match(packNote(p, 'msg'), /^\[This story's guidance — 메신저\]\n전언은 짧게/);
+  assert.equal(packNote(p, 'news'), '');
+  assert.equal(cleanBoard({ name: 'x', role: 'adult' }).role, 'adult');
+  assert.equal(cleanBoard({ name: 'x', role: 'nope' }).role, '');
 });

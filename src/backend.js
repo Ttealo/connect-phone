@@ -10,7 +10,7 @@ import {
   PROMPTS, PROMPT_INFO, cleanPrompts,
   overusedOf, KINDS, KIND_IDS, cleanKinds, cleanPresetPicks, usableBlock, presetText, systemExtras, addSystem, isCnModel, personCard,
   FLOW_AUTO, flowPending, flowInput, buildFlowMessages, storyTargets, buildStoryMessages, parseStory, storyContext, cleanStory,
-  cleanWorld, parseWorldGuide, worldBlock, buildWorldMessages,
+  cleanWorld, parseWorldGuide, worldBlock, buildWorldMessages, cleanPack, parsePack, packNote, buildPackMessages, worldSourceText, PACK_ROLES, PACK_BOARD,
 } from './core.js';
 
 // 커넥트폰 백엔드. 2026-12-08 Claude.
@@ -193,7 +193,7 @@ export function start(api) {
     const comm = buildCommView(phone, fold, view, personaName);
     const news = buildNewsView(phone, fold);
     // 처음 연결한 채팅(또는 0.12 이전 폰): 세계관 보정을 한 번 만든다(뒤에서, 모델 1회)
-    if (!phone.world.tried && !phone.world.text && !phone.world.modern) setTimeout(() => { worldAutoKick(chatId, user).catch(() => {}); }, 0);
+    if ((!phone.world.tried && !phone.world.text && !phone.world.modern) || !phone.pack.tried) setTimeout(() => { worldAutoKick(chatId, user).catch(() => {}); }, 0);
     return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns, comm, news };
   };
 
@@ -236,6 +236,7 @@ export function start(api) {
       notifs: c.phone.notifs.slice(-40).reverse(),
       flow: { lines: c.phone.flow.lines, at: c.phone.flow.at, pending: flowPending(c.phone, c.sns, c.comm, c.news).count },
       world: c.phone.world,
+      pack: c.phone.pack,
       story: { world: c.phone.story.world, plot: c.phone.story.plot, at: c.phone.story.at, behind: storyTargets(c.msgs, c.phone.story, 4, 400).length },
       web: { searches: c.phone.web.searches.slice().reverse(), pages: c.phone.web.pages.slice().reverse(), news: c.news.slice(0, 60).map(({ pos, ...n }) => n), newsAt: c.phone.web.newsAt },
       settings,
@@ -314,10 +315,10 @@ export function start(api) {
   };
   // opts = { kind(KINDS 키), owner(폰 주인 — 프리셋 {{user}}), names(이 호출의 인물들 — 프리셋 {{char}}) }
   // kind가 있으면 그 종류의 연결을 쓰고, system 끝에 말투 지침·고른 프리셋 블록·더할 지침·한국어 자연화를 붙인다.
-  const callLLM = async (user, messages, settings, { kind = '', owner = '', names = '', phone = null } = {}) => {
+  const callLLM = async (user, messages, settings, { kind = '', owner = '', names = '', phone = null, app = '' } = {}) => {
     const connectionId = kind ? kindConn(settings, kind) : settings.connectionId;
     if (kind) {
-      const extras = systemExtras({ kind, prompts: settings.prompts, preset: await pickedText(user, settings, kind, { owner, names }), extra: settings.kinds?.[kind]?.extra || '', korean: await koreanOn(user, settings, kind), world: worldBlock(phone?.world) });
+      const extras = systemExtras({ kind, prompts: settings.prompts, preset: await pickedText(user, settings, kind, { owner, names }), extra: settings.kinds?.[kind]?.extra || '', korean: await koreanOn(user, settings, kind), world: worldBlock(phone?.world), note: packNote(phone?.pack, app || kind) });
       messages = addSystem(messages, extras);
     }
     // 추론: 고른 연결에 추론 설정이 묶여 있으면 그것을 따른다(생각 토큰 몫으로 max_tokens를 늘림). 아니면 끈다.
@@ -598,7 +599,7 @@ export function start(api) {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
-    const text = await callLLM(user, buildNewsMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, news: c.news }), settings, { phone: c.phone, kind: 'web', owner: c.personaName });
+    const text = await callLLM(user, buildNewsMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, news: c.news }), settings, { phone: c.phone, kind: 'web', app: 'news', owner: c.personaName });
     const list = parseNews(text);
     if (!list.length) { log('info', `뉴스를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('뉴스를 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -673,14 +674,8 @@ export function start(api) {
     });
     return { world: r.world.length, plot: r.plot.length, from: targets.length };
   }, '본편 기억', opts);
-  // ── 세계관 보정(0.12.0): 채팅마다 처음 한 번, 이 세계에서 폰·앱이 무엇인지 정해 phone.world에 둔다. 그 뒤엔 저장된 것만 쓴다 ──
-  const worldMake = (chatId, user, force = false, opts = {}) => snsJob(chatId, user, 'world', async () => {
-    const settings = await loadSettings(user);
-    const c = await ctxOf(chatId, user);
-    if (!c.phone) return;
-    if (!force && c.phone.world.tried) return;
-    // 먼저 「시도함」을 저장해 실패해도 저절로 다시 부르지 않는다(다시 만들기는 서랍에서)
-    await serial(user, async () => { const ph = await loadPhone(chatId, user); if (ph) { ph.world.tried = true; await savePhone(ph, user); } });
+  // 세계 읽을거리: 주연 카드(최대 3)·페르소나·켜진 로어북·첫 장면과 최근 장면·본편 기억
+  const worldSrc = async (c, chatId, user) => {
     const ppl = Object.values(c.phone.people).filter((p) => p.characterId).sort((a, b) => (a.tier === 'main' ? 0 : 1) - (b.tier === 'main' ? 0 : 1));
     const cards = [];
     for (const p of ppl.slice(0, 3)) {
@@ -692,7 +687,18 @@ export function start(api) {
     const world = await worldInfo(chatId, user);
     const greet = c.msgs.find((m) => m.role === 'assistant');
     const scenes = [greet ? `${greet.name || '본편'}: ${stripBlocks(greet.content || '').trim().slice(0, 1500)}` : '', recentStoryText(c.msgs.filter((m) => m !== greet), c.personaName, 4)].filter(Boolean).join('\n\n');
-    const text = await callLLM(user, buildWorldMessages({ prompts: settings.prompts, chatName: c.chat.name || '', cards, persona, world, scenes, story: c.phone.story }), { ...settings, temperature: 0.3, maxTokens: Math.max(settings.maxTokens, 1500) }, { kind: 'memo', owner: c.personaName });
+    return { chatName: c.chat.name || '', cards, persona, world, scenes, story: c.phone.story };
+  };
+  // ── 세계관 보정(0.12.0): 채팅마다 처음 한 번, 이 세계에서 폰·앱이 무엇인지 정해 phone.world에 둔다. 그 뒤엔 저장된 것만 쓴다 ──
+  const worldMake = (chatId, user, force = false, opts = {}) => snsJob(chatId, user, 'world', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) return;
+    if (!force && c.phone.world.tried) return;
+    // 먼저 「시도함」을 저장해 실패해도 저절로 다시 부르지 않는다(다시 만들기는 서랍에서)
+    await serial(user, async () => { const ph = await loadPhone(chatId, user); if (ph) { ph.world.tried = true; await savePhone(ph, user); } });
+    const src = await worldSrc(c, chatId, user);
+    const text = await callLLM(user, buildWorldMessages({ prompts: settings.prompts, ...src }), { ...settings, temperature: 0.3, maxTokens: Math.max(settings.maxTokens, 1500) }, { kind: 'memo', owner: c.personaName });
     const r = parseWorldGuide(text);
     if (!r.ok) { log('info', `세계관 보정을 읽지 못함: ${text.slice(0, 160)}`); throw new Error('세계관 보정을 읽지 못했습니다. 서랍에서 다시 만들어 주세요.'); }
     await serial(user, async () => {
@@ -706,6 +712,44 @@ export function start(api) {
     log('info', `세계관 보정: ${r.modern ? '현대(바꿀 것 없음)' : r.text.split('\n')[0]}`);
     return { modern: r.modern, lines: r.text ? r.text.split('\n').length : 0, screen: r.screen || '' };
   }, '세계관 보정', opts);
+  // ── 맞춤 지침·게시판(0.13.0): 보정 다음에 채팅마다 처음 한 번. 앱별 더할 지침 + 세계에 맞춘 게시판 셋(일반·익명·성인 익명) ──
+  const packMake = (chatId, user, force = false, opts = {}) => snsJob(chatId, user, 'pack', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) return;
+    if (!force && c.phone.pack.tried) return;
+    await serial(user, async () => { const ph = await loadPhone(chatId, user); if (ph) { ph.pack.tried = true; await savePhone(ph, user); } });
+    const src = worldSourceText(await worldSrc(c, chatId, user));
+    const text = await callLLM(user, buildPackMessages({ prompts: settings.prompts, world: c.phone.world, src }), { ...settings, temperature: 0.5, maxTokens: Math.max(settings.maxTokens, 2000) }, { kind: 'memo' });
+    const r = parsePack(text);
+    if (!r.ok) { log('info', `맞춤 지침을 읽지 못함: ${text.slice(0, 160)}`); throw new Error('맞춤 지침을 읽지 못했습니다. 서랍에서 다시 만들어 주세요.'); }
+    let made = 0;
+    await serial(user, async () => {
+      const phone = await loadPhone(chatId, user);
+      if (!phone) return;
+      phone.pack = cleanPack({ ...r, src: 'auto', at: Date.now(), tried: true });
+      made = applyPackBoards(phone, c.clock?.min ?? null);
+      await savePhone(phone, user);
+    });
+    log('info', `맞춤 지침·게시판: 지침 ${Object.values(r.notes).filter(Boolean).length}개, 게시판 ${made}개 새로`);
+    return { notes: Object.values(r.notes).filter(Boolean).length, boards: made };
+  }, '맞춤 지침', opts);
+  // 맞춤 게시판 셋을 폰에 맞춘다: 같은 역할 게시판이 있으면 이름·주제만 바꾸고(글은 그대로), 없으면 새로 만든다. 사용자가 만든 게시판은 건드리지 않음
+  const applyPackBoards = (phone, at) => {
+    let made = 0;
+    for (const role of PACK_ROLES) {
+      const pb = phone.pack.boards[role];
+      if (!pb?.name) continue;
+      const topic = role === 'adult' && !/성인/.test(pb.topic) ? `${pb.topic} 등장하는 사람은 모두 성인.`.trim() : pb.topic;
+      const list = phone.comm.boards;
+      const i = list.findIndex((b) => b.role === role);
+      if (i >= 0) { list[i] = cleanBoard({ ...list[i], name: pb.name, topic, ...PACK_BOARD[role] }); continue; }
+      if (list.length >= 20) continue;
+      const b = cleanBoard({ name: pb.name, topic, role, ...PACK_BOARD[role], at });
+      if (b) { list.push(b); made++; }
+    }
+    return made;
+  };
   // 저절로 만들기: 설정이 켜져 있을 때, 이 서버가 켜진 뒤 채팅마다 한 번만 살펴본다(ctxOf가 자주 불려도 되풀이하지 않게)
   const worldKicked = new Set();
   const worldAutoKick = async (chatId, user) => {
@@ -713,7 +757,8 @@ export function start(api) {
     if (worldKicked.has(k)) return;
     worldKicked.add(k);
     if (!(await loadSettings(user)).worldAuto) return;
-    await worldMake(chatId, user);
+    await worldMake(chatId, user).catch(() => {});
+    await packMake(chatId, user); // 보정을 만든 뒤(또는 이미 있으면 바로) 맞춤 지침·게시판도 한 번
   };
 
   // ── 선톡: 누가 먼저 연락할지 모델에게 묻고, 연락이 오면 폰 메시지로 넣는다(시계는 그대로) ──
@@ -1042,6 +1087,22 @@ export function start(api) {
     async worldMake({ chatId }, user) {
       const result = await worldMake(chatId, user, true, { wait: true });
       return { result, state: await publicState(await ctxOf(chatId, user), user) };
+    },
+    // 맞춤 지침·게시판: 다시 만들기(모델 1회) · 고쳐 저장(게시판 이름·주제도 맞춤)
+    async packMake({ chatId }, user) {
+      const result = await packMake(chatId, user, true, { wait: true });
+      return { result, state: await publicState(await ctxOf(chatId, user), user) };
+    },
+    async savePack({ chatId, text }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        const r = parsePack(text);
+        c.phone.pack = cleanPack({ ...r, src: 'edit', at: Date.now(), tried: true });
+        applyPackBoards(c.phone, c.clock?.min ?? null);
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
     },
     async saveWorld({ chatId, text, modern }, user) {
       return serial(user, async () => {

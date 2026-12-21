@@ -482,7 +482,7 @@ export function cleanBoard(b = {}) {
   const nicks = {};
   for (const [k, v] of Object.entries(b.nicks || {}).slice(-200)) if (typeof v === 'string' && v.trim()) nicks[str(k, 80)] = str(v, 30).trim();
   return {
-    id: str(b.id, 40) || rid('b'), name, anon: !!b.anon, adult: !!b.adult, topic: str(b.topic, 600), myNick: str(b.myNick, 30).trim(),
+    id: str(b.id, 40) || rid('b'), name, role: PACK_ROLES.includes(b.role) ? b.role : '', anon: !!b.anon, adult: !!b.adult, topic: str(b.topic, 600), myNick: str(b.myNick, 30).trim(),
     reveal: !!b.reveal, auto: b.auto !== false, color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : colorOf(name),
     nicks, at: Number.isFinite(b.at) ? b.at : null, count: clampInt(b.count, 0, 1e9, 0),
     crowd: (Array.isArray(b.crowd) ? b.crowd : []).filter((k) => k && typeof k.name === 'string' && k.name.trim()).map((k) => ({ name: str(k.name, 30).trim(), last: clampInt(k.last, 0, 1e9, 0), n: clampInt(k.n, 0, 1e9, 1) })).slice(-40),
@@ -542,6 +542,7 @@ export function cleanPhone(raw, chatId = '') {
     flow: cleanFlow(r.flow),
     story: cleanStory(r.story),
     world: cleanWorld(r.world),
+    pack: cleanPack(r.pack),
     notifs: (Array.isArray(r.notifs) ? r.notifs : []).filter((n) => n && typeof n.text === 'string').map(cleanNotif).slice(-60),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
     seq,
@@ -731,6 +732,26 @@ Otherwise write only these lines, in Korean, nothing else:
 
 - Use names and details the story already has (places, orders, guilds, institutions) when they fit. Don't invent big new lore.
 - Keep each line under 120 Korean characters.`,
+  pack: `You tailor a phone add-on to one role-play story. The phone has a messenger (DMs, servers with channels), text messages, an SNS feed, community boards, web search/pages and news. Fixed generation instructions already exist for each; you write short extra guidance for THIS story's world, and three community boards.
+{{guide}}
+
+Write only these blocks, in Korean, nothing else. Each guidance block is 2-5 short lines that follow its tag line:
+[메신저]
+how people here message each other: register, length, what they talk about, who uses it, costs or limits, what they never say this way
+[SNS]
+what gets shared publicly: typical posts, who posts, what a picture or a like is, the mood
+[커뮤니티]
+how the boards feel: regulars, slang, recurring topics, fights, how anonymity works here
+[웹]
+what searching and opening a "page" give here: kinds of sources and their tone
+[뉴스]
+where news comes from and its sections, outlets and style
+[게시판 일반] board name | topic and mood (nickname board, 1-2 sentences)
+[게시판 익명] board name | topic and mood (anonymous board, 1-2 sentences)
+[게시판 성인] board name | topic and mood (anonymous adult 19+ board: romance, drinking, night life, gossip; everyone in it is an adult; 1-2 sentences)
+
+- Fit the world, era, places and institutions of the story (use names it already has). A modern world gets modern guidance tuned to its city, school, workplace or scene.
+- Board names short (2-10 Korean characters). Each guidance line under 100 Korean characters.`,
   inject: `Rules:
 - The scene continues from the "Now" time and place above. Don't skip time that passed on the phone.
 - Each phone conversation is known only to those in it. Anyone absent doesn't know its content.
@@ -759,6 +780,7 @@ export const PROMPT_INFO = {
   flow: { label: '폰 흐름 정리(SNS·커뮤니티·웹·뉴스 줄거리)', vars: { owner: '폰 주인' } },
   story: { label: '본편 기억 정리(세계·줄거리)', vars: { owner: '주인공(페르소나)' } },
   world: { label: '세계관 보정 만들기(채팅마다 처음 한 번)', vars: {} },
+  pack: { label: '맞춤 지침·게시판 만들기(채팅마다 처음 한 번)', vars: { guide: '세계관 보정(현대면 그 표시)' } },
   inject: { label: '본편에 넣는 규칙', vars: {} },
   voice: { label: '인물 말투 지침(메신저·SNS·커뮤니티에 붙음)', vars: {} },
 };
@@ -784,7 +806,7 @@ export const KINDS = {
   sns: { label: 'SNS', keys: ['feed', 'snsReact'], voice: true },
   comm: { label: '커뮤니티', keys: ['board', 'commReact'], voice: true },
   web: { label: '웹', keys: ['search', 'page', 'news'], voice: false },
-  memo: { label: '정리', keys: ['organize', 'flow', 'story', 'world'], voice: false },
+  memo: { label: '정리', keys: ['organize', 'flow', 'story', 'world', 'pack'], voice: false },
 };
 export const KIND_IDS = Object.keys(KINDS);
 export const kindOf = (promptKey) => KIND_IDS.find((k) => KINDS[k].keys.includes(promptKey)) || '';
@@ -831,9 +853,10 @@ export function presetText(picks, blocks, kind, { owner = '', names = '' } = {})
   return out.length ? `[Guidance picked from the main-story preset — if it conflicts with the output format above, the format above wins]\n${out.join('\n\n')}` : '';
 }
 // system 끝에 붙일 글: 말투 지침(메신저·SNS·커뮤니티) → 고른 프리셋 블록 → 종류별 더할 지침 → 한국어 자연화
-export function systemExtras({ kind, prompts, preset = '', extra = '', korean = false, world = '' } = {}) {
+export function systemExtras({ kind, prompts, preset = '', extra = '', korean = false, world = '', note = '' } = {}) {
   return [
     world,
+    note,
     KINDS[kind]?.voice ? fillPrompt('voice', {}, prompts) : '',
     preset,
     extra && extra.trim() ? `[Extra guidance for ${KINDS[kind]?.label || kind}]\n${extra.trim()}` : '',
@@ -974,20 +997,72 @@ export function worldBlock(w) {
 Everything in these instructions that says phone, messenger, DM, channel, text message, SNS, feed, community, board, web, search, page, news, photo or like means its in-world equivalent below. Write every message, post, comment, search result, page and headline as something that exists in this world: its objects, institutions, slang and limits. People never mention smartphones, the internet, apps or other things this world doesn't have. The output format lines (DM, 문자, 채널, SNS, [글 …], [사진], [좋아요], [추천], [결과], [페이지], [뉴스 …]) stay exactly as specified — only their meaning changes.
 ${w.text.trim()}`;
 }
+// ══════════ 맞춤 지침·게시판(0.13.0): 채팅마다 처음 한 번, 앱별 더할 지침 + 세계에 맞춘 게시판 셋 ══════════
+export const PACK_APPS = { msg: '메신저', sns: 'SNS', comm: '커뮤니티', web: '웹', news: '뉴스' };
+export const PACK_ROLES = ['general', 'anon', 'adult'];
+const PACK_ROLE_TAG = { general: '일반', anon: '익명', adult: '성인' };
+export const PACK_BOARD = { general: { anon: false, adult: false }, anon: { anon: true, adult: false }, adult: { anon: true, adult: true } };
+export function cleanPack(x) {
+  const r = x && typeof x === 'object' ? x : {};
+  const notes = Object.fromEntries(Object.keys(PACK_APPS).map((k) => [k, str(r.notes?.[k], 900).replace(/\r\n/g, '\n').trim()]));
+  const boards = Object.fromEntries(PACK_ROLES.map((k) => [k, { name: str(r.boards?.[k]?.name, 30).trim(), topic: str(r.boards?.[k]?.topic, 600).trim() }]));
+  return { notes, boards, src: ['auto', 'edit'].includes(r.src) ? r.src : '', at: Number(r.at) || 0, tried: r.tried === true };
+}
+// 모델 답(또는 서랍 글) → 앱별 지침·게시판. 태그 줄 다음 줄들이 그 앱 지침
+export function parsePack(raw) {
+  const t = String(raw || '').replace(/```[a-z]*\n?|```/g, '').replace(/\r\n/g, '\n');
+  const byTag = Object.fromEntries(Object.entries(PACK_APPS).map(([k, v]) => [v, k]));
+  const notes = {}; const boards = {};
+  let cur = '';
+  for (const line of t.split('\n')) {
+    const l = line.trim();
+    const bm = l.match(/^\[게시판\s*(일반|익명|성인)\]\s*(.+)$/);
+    if (bm) { const role = PACK_ROLES.find((k) => PACK_ROLE_TAG[k] === bm[1]); const [name, ...rest] = bm[2].split('|'); boards[role] = { name: name.trim().replace(/^「|」$/g, ''), topic: rest.join('|').trim() }; cur = ''; continue; }
+    const tm = l.match(/^\[([^\]]{1,8})\]\s*(.*)$/);
+    if (tm && byTag[tm[1]]) { cur = byTag[tm[1]]; notes[cur] = tm[2] ? [tm[2]] : []; continue; }
+    if (tm) { cur = ''; continue; }
+    if (cur && l) notes[cur].push(l.replace(/^[-*•]\s*/, '- '));
+  }
+  const p = cleanPack({ notes: Object.fromEntries(Object.entries(notes).map(([k, a]) => [k, a.join('\n')])), boards });
+  return { ...p, ok: Object.values(p.notes).filter(Boolean).length >= 3 };
+}
+// 서랍에 보이는 글(parsePack으로 다시 읽힘)
+export function packText(p) {
+  const x = cleanPack(p);
+  return [
+    ...Object.entries(PACK_APPS).map(([k, v]) => `[${v}]\n${x.notes[k]}`),
+    ...PACK_ROLES.map((k) => `[게시판 ${PACK_ROLE_TAG[k]}] ${x.boards[k].name}${x.boards[k].topic ? ` | ${x.boards[k].topic}` : ''}`),
+  ].join('\n').trim();
+}
+// 생성 system에 붙일 앱 지침. app = msg·sns·comm·web·news
+export function packNote(p, app) {
+  const n = p?.notes?.[app];
+  return n && n.trim() ? `[This story's guidance — ${PACK_APPS[app]}]\n${n.trim()}` : '';
+}
+export function buildPackMessages({ world = null, src = '', prompts } = {}) {
+  const guide = world?.modern ? '[World] modern (smartphones and the internet as in real life).' : world?.text ? `[World guide — what the phone and apps are here]\n${world.text}` : '';
+  return [
+    { role: 'system', content: fillPrompt('pack', { guide }, prompts) },
+    { role: 'user', content: `${src}\n\nWrite the blocks now.`.trim() },
+  ];
+}
 // 세계관 보정 만들기: 채팅 이름·주연 카드·페르소나·켜진 로어북·첫 장면과 최근 장면
 const cutW = (t, n) => { const x = String(t || '').trim(); return x.length > n ? `${x.slice(0, n)}…` : x; };
-export function buildWorldMessages({ chatName = '', cards = [], persona = null, world = [], scenes = '', story = null, prompts } = {}) {
-  const parts = [
+export function worldSourceText({ chatName = '', cards = [], persona = null, world = [], scenes = '', story = null } = {}) {
+  return [
     chatName ? `[Chat] ${chatName}` : '',
     ...cards.slice(0, 3).map((c) => `[Character card — ${c.name}]\n${cutW(c.text, 2500)}`),
     persona?.text ? `[The protagonist — ${persona.name}]\n${cutW(persona.text, 1000)}` : '',
     world.length ? `[World notes (lorebook)]\n${world.slice(0, 8).map((e) => `- ${e.name ? `${e.name}: ` : ''}${cutW(e.content, 600)}`).join('\n')}` : '',
     story?.world?.length ? `[World so far]\n${story.world.map((l) => `- ${l}`).join('\n')}` : '',
     scenes ? `[Scenes]\n${cutW(scenes, 3500)}` : '',
-  ].filter(Boolean);
+  ].filter(Boolean).join('\n\n');
+}
+export function buildWorldMessages({ prompts, ...src } = {}) {
+  const text = worldSourceText(src);
   return [
     { role: 'system', content: fillPrompt('world', {}, prompts) },
-    { role: 'user', content: `${parts.join('\n\n') || '(no setting given — judge it as a modern world)'}\n\nWrite the lines now.` },
+    { role: 'user', content: `${text || '(no setting given — judge it as a modern world)'}\n\nWrite the lines now.` },
   ];
 }
 
