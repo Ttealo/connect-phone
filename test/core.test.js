@@ -6,6 +6,7 @@ import {
   buildView, threadKey, parseReply, buildInjection, organizeTargets, parseNotes, blockSummary, cleanServer,
   addLog, stripLog, renderLog, hasLog, cleanMe, cleanPerson, threadLines, buildReplyMessages,
   dramaturgOf, readDramaturg,
+  cleanWorld, parseWorldGuide, worldBlock, worldDevice, buildWorldMessages, cleanTheme,
 } from '../src/core.js';
 
 test('이야기 시각 읽기', () => {
@@ -456,4 +457,42 @@ test('드라마투르그 상태: HUD·기록장 칸에서 시계·장소, 지시
   assert.doesNotMatch(text, /시간: YYYY-MM-DD/, '시간 줄을 쓰라고 하지 않음');
   const plain = foldChat(msgs);
   assert.match(buildInjection({ view: buildView(phone, plain, '하루'), phone, fold: plain, clock: clockNow(plain, phone), personaName: '하루' }), /시간: YYYY-MM-DD/, '드라마투르그 없으면 지금처럼');
+});
+
+test('세계관 보정: 읽기·현대·블록·기기 이름·본편 머리글', () => {
+  const raw = '설명 줄\n[세계] 검과 마법의 왕국\n[기기] 통신 수정 — 손바닥만 한 마력 수정판\n[메신저] 전언 — 수정끼리 주고받는 짧은 글\n[커뮤니티] 길드 게시판 — 가면을 쓰면 익명\n[피할 말] 스마트폰, 인터넷';
+  const g = parseWorldGuide(raw);
+  assert.equal(g.ok, true); assert.equal(g.modern, false);
+  assert.doesNotMatch(g.text, /설명 줄/);
+  assert.deepEqual(parseWorldGuide('[현대 그대로] 예'), { text: '', modern: true, ok: true });
+  assert.equal(parseWorldGuide('그냥 글').ok, false);
+  const w = cleanWorld({ text: g.text, src: 'auto', tried: true });
+  assert.equal(worldDevice(w), '통신 수정');
+  assert.match(worldBlock(w), /in-world equivalent[\s\S]*\[기기\] 통신 수정/);
+  assert.equal(worldBlock(cleanWorld({ modern: true })), '');
+  assert.equal(worldBlock(cleanWorld({})), '');
+  // 모든 종류 생성의 system 맨 앞
+  assert.match(systemExtras({ kind: 'web', world: worldBlock(w) })[0], /what the phone and its apps are here/);
+  // 본편에 넣는 글: 기기 이름과 이 세계 이름
+  const phone = cleanPhone({ chatId: 'c1', me: { name: '하루' }, world: w });
+  const f = foldChat([]);
+  const inj = buildInjection({ view: buildView(phone, f, '하루'), phone, fold: f, clock: clockNow(f, phone), personaName: '하루' });
+  assert.match(inj, /하루's 통신 수정 \(this world's "phone"\)/);
+  assert.match(inj, /메신저 = 전언/);
+  const plain = cleanPhone({ chatId: 'c1', me: { name: '하루' } });
+  assert.match(buildInjection({ view: buildView(plain, f, '하루'), phone: plain, fold: f, clock: clockNow(f, plain), personaName: '하루' }), /Connect Phone — 하루's phone\./);
+  // 만들기 메시지: 카드·로어북·장면
+  const m = buildWorldMessages({ chatName: '왕국', cards: [{ name: '리아', text: '마탑의 견습 마법사' }], world: [{ name: '마탑', content: '수정 회선을 관리' }], scenes: '리아: 어서 와' });
+  assert.match(m[0].content, /what "the phone" and its apps are inside that world/);
+  assert.match(m[1].content, /마탑의 견습 마법사[\s\S]*수정 회선을 관리[\s\S]*리아: 어서 와/);
+});
+
+test('세계관 화면: [화면] 줄로 스타일 고르기, 테마 스타일 목록·직접 고른 표시', () => {
+  assert.equal(parseWorldGuide('[기기] 무선 전신기 — 진공관\n[화면] 디젤펑크').screen, 'diesel');
+  assert.equal(parseWorldGuide('[기기] 통신 수정 — 수정판\n[화면] 판타지').screen, 'fantasy');
+  assert.equal(parseWorldGuide('[기기] 통신 수정 — 수정판\n[화면] 현대').screen, '');
+  assert.doesNotMatch(parseWorldGuide('[기기] 통신 수정 — 수정판\n[화면] 판타지').text, /\[화면\]/, '화면 줄은 지침에 넣지 않음');
+  for (const st of ['fantasy', 'diesel', 'scifi', 'eastern']) assert.equal(cleanTheme({ style: st }).style, st);
+  assert.equal(cleanTheme({ style: 'nope' }).style, 'glossy');
+  assert.deepEqual([cleanTheme({}).user, cleanTheme({ user: true }).user], [false, true]);
 });

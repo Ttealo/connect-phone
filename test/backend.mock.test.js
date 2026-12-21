@@ -3,8 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from '../src/backend.js';
 
-function fakeHost({ replies = [] } = {}) {
+function fakeHost({ replies = [], worldAuto = false } = {}) {
   const files = new Map();
+  // 세계관 보정 자동 생성은 기존 시험의 모델 호출 수를 바꾸므로 기본은 끈다(따로 시험)
+  if (!worldAuto) files.set('user1|settings.json', { worldAuto: false });
   const handlers = {};
   const sent = [];
   const calls = [];
@@ -808,4 +810,43 @@ test('드라마투르그 상태(0.11): 만난 인물을 사람으로, 같은 이
   assert.equal(s.clock.full, '2026-03-14 23:50');
   assert.equal(s.clock.place, '편의점');
   assert.equal(s.clock.dramaturg, true);
+});
+
+test('세계관 보정: 처음 연결할 때 한 번만 만들고, 그 뒤 생성·본편 글에 쓴다. 고치기·현대로', async () => {
+  const h = fakeHost({ worldAuto: true, replies: ['[세계] 검과 마법\n[기기] 통신 수정 — 마력 수정판\n[메신저] 전언 — 짧은 글\n[커뮤니티] 길드 게시판 — 게시판', '[+1] 콜백: 왔냐'] });
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  for (let i = 0; i < 200 && !h.files.get('user1|chats/chat1.json')?.world?.text; i++) await new Promise((x) => setTimeout(x, 5));
+  assert.equal(h.calls.length, 1, '만들기 1회');
+  assert.match(h.calls[0].messages[0].content, /what "the phone" and its apps are inside that world/);
+  assert.equal(h.files.get('user1|chats/chat1.json').world.src, 'auto');
+  // 다시 열어도 또 부르지 않음
+  await h.ask('state', { chatId: 'chat1' });
+  await new Promise((x) => setTimeout(x, 30));
+  assert.equal(h.calls.length, 1);
+  // 답장 생성 system에 보정이 붙음
+  await h.ask('reply', { chatId: 'chat1', thread: 'dm:c:cb' });
+  for (let i = 0; i < 200 && h.calls.length < 2; i++) await new Promise((x) => setTimeout(x, 5));
+  assert.match(h.calls[1].messages[0].content, /\[기기\] 통신 수정/);
+  // 고쳐 저장 → src edit, 비우거나 현대로 → modern
+  let s = await h.ask('saveWorld', { chatId: 'chat1', text: '[기기] 무선 전신기 — 진공관 수화기' });
+  assert.deepEqual([s.world.src, s.world.modern], ['edit', false]);
+  s = await h.ask('saveWorld', { chatId: 'chat1', text: '', modern: true });
+  assert.equal(s.world.modern, true);
+  await new Promise((x) => setTimeout(x, 30));
+  assert.equal(h.calls.length, 2, '현대로 바꿔도 다시 만들지 않음');
+});
+
+test('세계관 화면: 꾸미기를 고른 적 없으면 보정이 스타일을 고르고, 직접 고른 폰은 그대로', async () => {
+  const guide = '[세계] 검과 마법\n[기기] 통신 수정 — 마력 수정판\n[메신저] 전언 — 짧은 글\n[화면] 판타지';
+  const h = fakeHost({ worldAuto: true, replies: [guide, guide] });
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  for (let i = 0; i < 200 && !h.files.get('user1|chats/chat1.json')?.world?.text; i++) await new Promise((x) => setTimeout(x, 5));
+  assert.equal(h.files.get('user1|chats/chat1.json').theme.style, 'fantasy');
+  // 직접 고르면 user 표시, 다시 만들어도 바뀌지 않음
+  await h.ask('saveTheme', { chatId: 'chat1', theme: { style: 'diesel' } });
+  assert.equal(h.files.get('user1|chats/chat1.json').theme.user, true);
+  await h.ask('worldMake', { chatId: 'chat1' });
+  assert.equal(h.files.get('user1|chats/chat1.json').theme.style, 'diesel');
 });

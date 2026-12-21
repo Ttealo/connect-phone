@@ -10,6 +10,7 @@ import {
   PROMPTS, PROMPT_INFO, cleanPrompts,
   overusedOf, KINDS, KIND_IDS, cleanKinds, cleanPresetPicks, usableBlock, presetText, systemExtras, addSystem, isCnModel, personCard,
   FLOW_AUTO, flowPending, flowInput, buildFlowMessages, storyTargets, buildStoryMessages, parseStory, storyContext, cleanStory,
+  cleanWorld, parseWorldGuide, worldBlock, buildWorldMessages,
 } from './core.js';
 
 // 커넥트폰 백엔드. 2026-12-08 Claude.
@@ -24,6 +25,7 @@ const cleanSettings = (s = {}) => ({
   connectionId: str(s.connectionId, 80),
   recentLimit: clampInt(s.recentLimit, 5, 120, DEFAULTS.recentLimit),
   autoOrganize: s.autoOrganize !== false,
+  worldAuto: s.worldAuto !== false, // 0.12.0: 처음 연결한 채팅에서 세계관 보정을 저절로 만들기(모델 1회)
   organizeAt: clampInt(s.organizeAt, 10, 200, DEFAULTS.organizeAt),
   sendMinutes: clampInt(s.sendMinutes, 0, 30, DEFAULTS.sendMinutes),
   temperature: Math.min(2, Math.max(0, Number.isFinite(Number(s.temperature)) ? Number(s.temperature) : DEFAULTS.temperature)),
@@ -190,6 +192,8 @@ export function start(api) {
     const sns = buildSnsView(phone, fold, view, personaName);
     const comm = buildCommView(phone, fold, view, personaName);
     const news = buildNewsView(phone, fold);
+    // 처음 연결한 채팅(또는 0.12 이전 폰): 세계관 보정을 한 번 만든다(뒤에서, 모델 1회)
+    if (!phone.world.tried && !phone.world.text && !phone.world.modern) setTimeout(() => { worldAutoKick(chatId, user).catch(() => {}); }, 0);
     return { chat, phone, persona, personaName, msgs: list, fold, view, clock, sns, comm, news };
   };
 
@@ -231,6 +235,7 @@ export function start(api) {
       comm: c.comm.slice(0, 400).map(({ id, board, from, shown, title, text, up, upped, views, comments, at, src }) => ({ id, board, from, shown, title, text, up, upped, views, comments: comments.slice(-100), at, src })),
       notifs: c.phone.notifs.slice(-40).reverse(),
       flow: { lines: c.phone.flow.lines, at: c.phone.flow.at, pending: flowPending(c.phone, c.sns, c.comm, c.news).count },
+      world: c.phone.world,
       story: { world: c.phone.story.world, plot: c.phone.story.plot, at: c.phone.story.at, behind: storyTargets(c.msgs, c.phone.story, 4, 400).length },
       web: { searches: c.phone.web.searches.slice().reverse(), pages: c.phone.web.pages.slice().reverse(), news: c.news.slice(0, 60).map(({ pos, ...n }) => n), newsAt: c.phone.web.newsAt },
       settings,
@@ -309,10 +314,10 @@ export function start(api) {
   };
   // opts = { kind(KINDS 키), owner(폰 주인 — 프리셋 {{user}}), names(이 호출의 인물들 — 프리셋 {{char}}) }
   // kind가 있으면 그 종류의 연결을 쓰고, system 끝에 말투 지침·고른 프리셋 블록·더할 지침·한국어 자연화를 붙인다.
-  const callLLM = async (user, messages, settings, { kind = '', owner = '', names = '' } = {}) => {
+  const callLLM = async (user, messages, settings, { kind = '', owner = '', names = '', phone = null } = {}) => {
     const connectionId = kind ? kindConn(settings, kind) : settings.connectionId;
     if (kind) {
-      const extras = systemExtras({ kind, prompts: settings.prompts, preset: await pickedText(user, settings, kind, { owner, names }), extra: settings.kinds?.[kind]?.extra || '', korean: await koreanOn(user, settings, kind) });
+      const extras = systemExtras({ kind, prompts: settings.prompts, preset: await pickedText(user, settings, kind, { owner, names }), extra: settings.kinds?.[kind]?.extra || '', korean: await koreanOn(user, settings, kind), world: worldBlock(phone?.world) });
       messages = addSystem(messages, extras);
     }
     // 추론: 고른 연결에 추론 설정이 묶여 있으면 그것을 따른다(생각 토큰 몫으로 max_tokens를 늘림). 아니면 끈다.
@@ -384,7 +389,7 @@ export function start(api) {
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
     const cards = await cardsFor(c, snsCast(c.view).map((x) => x.id).filter((id) => c.phone.people[id]?.characterId || c.phone.people[id]?.note), user);
-    const text = await callLLM(user, buildFeedMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName)), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings, { kind: 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildFeedMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName)), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings, { phone: c.phone, kind: 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const posts = parseFeed(text);
     if (!posts.length) { log('info', `피드 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -421,7 +426,7 @@ export function start(api) {
     if (!post) return;
     const ids = [...new Set([post.from, ...post.comments.map((k) => k.from), ...castIds(c)].filter((x) => x && x !== 'me' && c.view.people[x]))];
     const cards = await cardsFor(c, ids, user);
-    const text = await callLLM(user, buildReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings, { kind: 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings, { phone: c.phone, kind: 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const r = parseReactions(text);
     await serial(user, async () => {
       const cc = await ctxOf(chatId, user);
@@ -478,7 +483,7 @@ export function start(api) {
     if (!board) throw new Error('게시판을 찾지 못했습니다.');
     const ids = Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id);
     const cards = await cardsFor(c, ids, user);
-    const text = await callLLM(user, buildBoardMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, posts: c.comm.filter((q) => q.board === boardId) }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { kind: 'comm', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildBoardMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, posts: c.comm.filter((q) => q.board === boardId) }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: 'comm', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const posts = parseBoard(text);
     if (!posts.length) { log('info', `게시판 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -518,7 +523,7 @@ export function start(api) {
     const ids = [...new Set([post.from, ...post.comments.map((k) => k.from)].filter((x) => x && x !== 'me' && c.view.people[x] && !c.view.people[x].auto))];
     const more = Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id);
     const cards = await cardsFor(c, [...new Set([...ids, ...more])], user);
-    const text = await callLLM(user, buildCommReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings, { kind: 'comm', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildCommReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings, { phone: c.phone, kind: 'comm', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const r = parseCommReactions(text);
     await serial(user, async () => {
       const cc = await ctxOf(chatId, user);
@@ -556,7 +561,7 @@ export function start(api) {
     const srch = c.phone?.web.searches.find((x) => x.id === searchId);
     if (!srch) return;
     const cards = await webCards(c, srch.q, user);
-    const text = await callLLM(user, buildSearchMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, q: srch.q, sns: c.sns }), settings, { kind: 'web', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildSearchMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, q: srch.q, sns: c.sns }), settings, { phone: c.phone, kind: 'web', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const results = parseResults(text);
     if (!results.length) { log('info', `검색 결과를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('검색 결과를 읽지 못했습니다. 다시 검색해 주세요.'); }
     await serial(user, async () => {
@@ -575,7 +580,7 @@ export function start(api) {
     if (!pg) return;
     const kind = pg.key.startsWith('n:') ? 'news' : pg.key.startsWith('a:') ? 'addr' : 'search';
     const cards = await webCards(c, `${pg.title} ${pg.desc} ${pg.q}`, user);
-    const text = await callLLM(user, buildPageMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, target: { kind, title: pg.title, site: pg.site, desc: pg.desc, q: pg.q }, sns: c.sns }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { kind: 'web', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildPageMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, target: { kind, title: pg.title, site: pg.site, desc: pg.desc, q: pg.q }, sns: c.sns }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: 'web', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const r = parsePage(text);
     if (!r.body) { log('info', `페이지를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('페이지를 읽지 못했습니다. 다시 불러와 주세요.'); }
     await serial(user, async () => {
@@ -593,7 +598,7 @@ export function start(api) {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
-    const text = await callLLM(user, buildNewsMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, news: c.news }), settings, { kind: 'web', owner: c.personaName });
+    const text = await callLLM(user, buildNewsMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, news: c.news }), settings, { phone: c.phone, kind: 'web', owner: c.personaName });
     const list = parseNews(text);
     if (!list.length) { log('info', `뉴스를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('뉴스를 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -617,7 +622,7 @@ export function start(api) {
     if (!c.phone) return { none: true };
     const pend = flowPending(c.phone, c.sns, c.comm, c.news);
     if (pend.count < min) return { none: true, pending: pend.count };
-    const text = await callLLM(user, buildFlowMessages({ prompts: settings.prompts, phone: c.phone, personaName: c.personaName, input: flowInput(c.view, c.phone, pend), clock: c.clock }), { ...settings, temperature: 0.4 }, { kind: 'memo', owner: c.personaName });
+    const text = await callLLM(user, buildFlowMessages({ prompts: settings.prompts, phone: c.phone, personaName: c.personaName, input: flowInput(c.view, c.phone, pend), clock: c.clock }), { ...settings, temperature: 0.4 }, { phone: c.phone, kind: 'memo', owner: c.personaName });
     const lines = parseNotes(text);
     if (!lines.length) { log('info', `흐름을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('폰 흐름을 정리하지 못했습니다.'); }
     await serial(user, async () => {
@@ -655,7 +660,7 @@ export function start(api) {
     if (force && !targets.length) return { none: true }; // 이미 최신(정리 뒤 새 본편 없음)
     if (!targets.length || (!force && targets.length < (c.phone.cfg.storyEvery || Infinity))) return;
     const world = await worldInfo(chatId, user);
-    const text = await callLLM(user, buildStoryMessages({ prompts: settings.prompts, story: c.phone.story, targets, world, personaName: c.personaName, chatName: c.chat.name || '' }), { ...settings, temperature: 0.3, maxTokens: Math.max(settings.maxTokens, 2000) }, { kind: 'memo', owner: c.personaName });
+    const text = await callLLM(user, buildStoryMessages({ prompts: settings.prompts, story: c.phone.story, targets, world, personaName: c.personaName, chatName: c.chat.name || '' }), { ...settings, temperature: 0.3, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: 'memo', owner: c.personaName });
     const r = parseStory(text);
     if (!r.plot.length) { log('info', `본편 기억을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('본편 기억을 정리하지 못했습니다.'); }
     const last = targets[targets.length - 1];
@@ -668,6 +673,48 @@ export function start(api) {
     });
     return { world: r.world.length, plot: r.plot.length, from: targets.length };
   }, '본편 기억', opts);
+  // ── 세계관 보정(0.12.0): 채팅마다 처음 한 번, 이 세계에서 폰·앱이 무엇인지 정해 phone.world에 둔다. 그 뒤엔 저장된 것만 쓴다 ──
+  const worldMake = (chatId, user, force = false, opts = {}) => snsJob(chatId, user, 'world', async () => {
+    const settings = await loadSettings(user);
+    const c = await ctxOf(chatId, user);
+    if (!c.phone) return;
+    if (!force && c.phone.world.tried) return;
+    // 먼저 「시도함」을 저장해 실패해도 저절로 다시 부르지 않는다(다시 만들기는 서랍에서)
+    await serial(user, async () => { const ph = await loadPhone(chatId, user); if (ph) { ph.world.tried = true; await savePhone(ph, user); } });
+    const ppl = Object.values(c.phone.people).filter((p) => p.characterId).sort((a, b) => (a.tier === 'main' ? 0 : 1) - (b.tier === 'main' ? 0 : 1));
+    const cards = [];
+    for (const p of ppl.slice(0, 3)) {
+      const card = await getChar(p.characterId, user);
+      const text = [card?.description, card?.personality, card?.scenario].map((x) => stripBlocks(str(x, 4000)).trim()).filter(Boolean).join('\n');
+      if (text) cards.push({ name: card?.name || p.name, text });
+    }
+    const persona = c.persona ? { name: c.persona.name || c.personaName, text: stripBlocks(str(c.persona.description, 2000)).trim() } : null;
+    const world = await worldInfo(chatId, user);
+    const greet = c.msgs.find((m) => m.role === 'assistant');
+    const scenes = [greet ? `${greet.name || '본편'}: ${stripBlocks(greet.content || '').trim().slice(0, 1500)}` : '', recentStoryText(c.msgs.filter((m) => m !== greet), c.personaName, 4)].filter(Boolean).join('\n\n');
+    const text = await callLLM(user, buildWorldMessages({ prompts: settings.prompts, chatName: c.chat.name || '', cards, persona, world, scenes, story: c.phone.story }), { ...settings, temperature: 0.3, maxTokens: Math.max(settings.maxTokens, 1500) }, { kind: 'memo', owner: c.personaName });
+    const r = parseWorldGuide(text);
+    if (!r.ok) { log('info', `세계관 보정을 읽지 못함: ${text.slice(0, 160)}`); throw new Error('세계관 보정을 읽지 못했습니다. 서랍에서 다시 만들어 주세요.'); }
+    await serial(user, async () => {
+      const phone = await loadPhone(chatId, user);
+      if (!phone) return;
+      phone.world = cleanWorld({ text: r.text, modern: r.modern, src: 'auto', at: Date.now(), tried: true });
+      // 꾸미기를 직접 고른 적 없는 폰이면 이 세계에 가까운 화면 스타일로(뒤에 꾸미기에서 바꿀 수 있음)
+      if (r.screen && !phone.theme.user) phone.theme = cleanTheme({ ...phone.theme, style: r.screen });
+      await savePhone(phone, user);
+    });
+    log('info', `세계관 보정: ${r.modern ? '현대(바꿀 것 없음)' : r.text.split('\n')[0]}`);
+    return { modern: r.modern, lines: r.text ? r.text.split('\n').length : 0, screen: r.screen || '' };
+  }, '세계관 보정', opts);
+  // 저절로 만들기: 설정이 켜져 있을 때, 이 서버가 켜진 뒤 채팅마다 한 번만 살펴본다(ctxOf가 자주 불려도 되풀이하지 않게)
+  const worldKicked = new Set();
+  const worldAutoKick = async (chatId, user) => {
+    const k = `${user}:${chatId}`;
+    if (worldKicked.has(k)) return;
+    worldKicked.add(k);
+    if (!(await loadSettings(user)).worldAuto) return;
+    await worldMake(chatId, user);
+  };
 
   // ── 선톡: 누가 먼저 연락할지 모델에게 묻고, 연락이 오면 폰 메시지로 넣는다(시계는 그대로) ──
   const proactive = (chatId, user, since, opts = {}) => snsJob(chatId, user, 'dm', async () => {
@@ -677,7 +724,7 @@ export function start(api) {
     const ids = Object.values(c.view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0).sort((a, b) => b.activity - a.activity).map((p) => p.id);
     if (!ids.length) return { sent: [], noOne: true };
     const cards = await cardsFor(c, ids, user);
-    const text = await callLLM(user, buildProactiveMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, since }), settings, { kind: 'msg', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildProactiveMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, since }), settings, { phone: c.phone, kind: 'msg', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     if (/^\s*\(?\s*없음\s*\)?\s*$/.test(text.trim())) return { sent: [], asked: ids.length };
     const lines = parseBlock(text).filter((x) => x.k === 'msg');
     const sent = [];
@@ -780,7 +827,7 @@ export function start(api) {
       }
       const personaText = c.persona?.description ? `페르소나: ${str(c.persona.description, 800)}` : '';
       const messages = buildReplyMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, key, cards, personaText, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName)), clock: c.clock, personaName: c.personaName });
-      const text = await callLLM(user, messages, settings, { kind: 'msg', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+      const text = await callLLM(user, messages, settings, { phone: c.phone, kind: 'msg', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
       const lines = parseReply(text, c.view, parts);
       if (!lines.length && !/답\s*없음/.test(text)) log('info', `답장 줄을 읽지 못함: ${text.slice(0, 120)}`);
       await serial(user, async () => {
@@ -833,7 +880,7 @@ export function start(api) {
       if (!force && pending < settings.organizeAt) return { skipped: true };
       const targets = organizeTargets(c.phone, force ? 0 : 8);
       if (!targets.length) return { skipped: true };
-      const text = await callLLM(user, buildOrganizeMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, targets }), { ...settings, temperature: 0.3 }, { kind: 'memo', owner: c.personaName });
+      const text = await callLLM(user, buildOrganizeMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, targets }), { ...settings, temperature: 0.3 }, { phone: c.phone, kind: 'memo', owner: c.personaName });
       const notes = parseNotes(text);
       const upto = targets[targets.length - 1].seq;
       await serial(user, async () => {
@@ -991,6 +1038,21 @@ export function start(api) {
       const result = await storyRefresh(chatId, user, true, { wait: true });
       return { result, state: await publicState(await ctxOf(chatId, user), user) };
     },
+    // 세계관 보정: 다시 만들기(모델 1회) · 고쳐 저장 · 현대로(끔)
+    async worldMake({ chatId }, user) {
+      const result = await worldMake(chatId, user, true, { wait: true });
+      return { result, state: await publicState(await ctxOf(chatId, user), user) };
+    },
+    async saveWorld({ chatId, text, modern }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        const t = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join('\n');
+        c.phone.world = cleanWorld({ text: modern ? '' : t, modern: !!modern || !t, src: 'edit', at: Date.now(), tried: true });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
+      });
+    },
     // 서랍에서 고치기: 본편 기억(세계·줄거리)·폰 흐름
     async saveDigest({ chatId, world, plot, flow }, user) {
       const lines = (t) => String(t || '').split(/\r?\n/).map((l) => l.replace(/^\s*[-*•]\s*/, '').trim()).filter(Boolean);
@@ -1085,7 +1147,7 @@ export function start(api) {
       return serial(user, async () => {
         const c = await ctxOf(chatId, user);
         if (!c.phone) throw new Error('폰이 없습니다.');
-        c.phone.theme = cleanTheme({ ...c.phone.theme, ...theme });
+        c.phone.theme = cleanTheme({ ...c.phone.theme, ...theme, user: true });
         await savePhone(c.phone, user);
         if (asDefault) await writeJson(SETTINGS, cleanSettings({ ...(await loadSettings(user)), defaultTheme: c.phone.theme }), user);
         return publicState(await ctxOf(chatId, user), user);

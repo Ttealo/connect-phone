@@ -67,12 +67,26 @@ const THEMES = {
   night: { name: '밤하늘', w1: '#2b3158', w2: '#121630', acc: '#7f5af0', sq1: '#6a5ae0', sq2: '#2e2a7a', pl1: '#3a3f6e', pl2: '#262b52', plt: '#e8e9ff' },
   mono: { name: '모노', w1: '#a2a6af', w2: '#5d616b', acc: '#4b5563', sq1: '#8a8f99', sq2: '#4b5160', pl1: '#f3f4f6', pl2: '#e5e7eb', plt: '#1f2937' },
 };
-const STYLE_NAMES = { glossy: '글로시', flat: '플랫', cartoon: '카툰' };
+const STYLE_NAMES = { glossy: '글로시', flat: '플랫', cartoon: '카툰', fantasy: '중세 판타지', diesel: '디젤펑크', scifi: 'SF·사이버', eastern: '동양·무협' };
+// 세계관 스타일: 색 테마 대신 쓰는 바탕 색(홈 위젯 등 --w1·--w2·--acc를 쓰는 곳)
+const WORLD_LOOK = {
+  fantasy: { w1: '#efe1bf', w2: '#d8c193', acc: '#9b2f22', sq1: '#6e4a22', sq2: '#3b2a1a', pl1: '#f4ead3', pl2: '#eadcba', plt: '#3b2a1a' },
+  diesel: { w1: '#3a352d', w2: '#1c1a16', acc: '#c9812a', sq1: '#2a261f', sq2: '#14120f', pl1: '#f1ead8', pl2: '#e6dcc4', plt: '#2a2520' },
+  scifi: { w1: '#0a0f1e', w2: '#04060d', acc: '#14d9ff', sq1: '#0f2340', sq2: '#1a0f33', pl1: '#122038', pl2: '#0d1628', plt: '#d5ecff' },
+  eastern: { w1: '#f4ecdb', w2: '#e3d5bb', acc: '#c0392b', sq1: '#2b211c', sq2: '#120d0b', pl1: '#f8f3e8', pl2: '#f1e9d8', plt: '#241c18' },
+};
 const FRAME_NAMES = { silver: '은색', black: '검정', white: '흰색', pink: '핑크', gold: '골드' };
 const themeColors = (t) => (t?.palette === 'custom'
   ? { name: '직접', w1: t.custom.w1, w2: t.custom.w2, acc: t.custom.acc, sq1: t.custom.acc, sq2: t.custom.w2, pl1: '#ffffff', pl2: '#eef0f8', plt: '#1d2140' }
   : THEMES[t?.palette] || THEMES.lavender);
 const DOCK = ['msg', 'sms', 'web', 'clock'];
+// 0.12.0: 세계관 보정에 이름이 있으면 앱 이름도 그 세계 이름으로(시계·설정·사람·나는 그대로)
+const WORLD_TAG = { msg: '메신저', sms: '문자', sns: 'SNS', board: '커뮤니티', web: '웹' };
+function worldNameOf(world, id) {
+  if (!world || world.modern || !world.text || !WORLD_TAG[id]) return '';
+  const line = world.text.split('\n').find((l) => l.startsWith(`[${WORLD_TAG[id]}]`));
+  return line ? line.slice(WORLD_TAG[id].length + 2).split(/\s+[—–-]\s+|[:：(（]/)[0].trim().slice(0, 14) : '';
+}
 const NAV = {
   recent: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 5v14M12 5v14M17 5v14"/></svg>',
   home: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="5"/></svg>',
@@ -130,12 +144,14 @@ const CSS = `
 .cp-stat i{width:14px;height:14px;border-radius:50%;display:inline-block;box-shadow:inset 0 1px 0 #fff8}
 .cp-root .cp-search{border-radius:30px;background:linear-gradient(#fff,#eef0f6);color:#2b2f45;display:flex;align-items:center;gap:10px;padding:9px 12px;text-align:left;box-shadow:0 8px 20px #1b1f3a30,inset 0 1px 0 #fff}
 .cp-search .cp-grow{font-size:13px;color:#555b75;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.cp-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 6px}
+.cp-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 6px}
 .cp-app{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:#fff;position:relative;text-shadow:0 1px 3px #0006}
 .cp-app .cp-ic{width:56px;height:56px;border-radius:19px;display:flex;align-items:center;justify-content:center}
 .cp-app .cp-ic svg{position:relative;z-index:1;filter:drop-shadow(0 1px 1px #0002)}
 .cp-app.cp-soon .cp-ic{filter:saturate(.55);opacity:.7}
 .cp-app.cp-soon span{opacity:.7}
+.cp-app{min-width:0}
+.cp-app>span:not(.cp-badge){max-width:100%;overflow:hidden;text-align:center;line-height:1.25;word-break:keep-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .cp-dots{display:flex;justify-content:center;gap:7px;align-items:center}
 .cp-dots i{width:6px;height:6px;border-radius:50%;background:#ffffff80}
 .cp-dots i.cp-on{background:#fff;width:7px;height:7px}
@@ -169,6 +185,77 @@ const CSS = `
 .cp-frame.f-white{background:linear-gradient(145deg,#ffffff,#f3f4f8)}
 .cp-frame.f-pink{background:linear-gradient(145deg,#ffe4ee 0%,#f7b6cc 55%,#ec97b4 100%)}
 .cp-frame.f-gold{background:linear-gradient(145deg,#fff1c9 0%,#e9c77d 50%,#c99a45 100%)}
+/* ── 세계관 스타일(0.12.0): 테두리·바탕·글꼴·앱 안 색을 한꺼번에. 색 테마는 따르지 않는다 ── */
+.cp-world .cp-gl::after{display:none}
+.cp-world .cp-app .cp-ic{background:var(--tile)!important;box-shadow:var(--tileSh)!important}
+.cp-world .cp-badge{background:var(--acc);box-shadow:none}
+.cp-world .cp-btn,.cp-world .cp-send{background:var(--acc)!important;color:var(--onacc)!important}
+.cp-world .cp-chip{background:var(--bg3)!important;color:var(--txt)!important}
+.cp-world .cp-chip.cp-on{background:var(--acc)!important;color:var(--onacc)!important}
+.cp-world .cp-sns{background:var(--paper);color:var(--pink)}
+.cp-world .cp-sns .cp-mut{color:var(--pmut)}
+.cp-world .cp-sns input,.cp-world .cp-sns textarea{background:var(--paper2);color:var(--pink);border-color:var(--pline)}
+.cp-world .cp-sh,.cp-world .cp-tabs{background:var(--paper2);border-color:var(--pline)}
+.cp-world.cp-root .cp-sh .cp-ib{color:var(--pmut)!important}
+.cp-world.cp-root .cp-sh .cp-ib:hover{background:var(--pline)!important;color:var(--pink)!important}
+.cp-world.cp-root .cp-tabs button{color:var(--pmut)}
+.cp-world.cp-root .cp-tabs button.cp-on{color:var(--pink)}
+.cp-world .cp-post{background:var(--paper2);box-shadow:none;border:1px solid var(--pline)}
+.cp-world .cp-link{color:var(--acc)!important}
+.cp-world .cp-root .cp-search,.cp-world .cp-search{background:var(--paper2)!important;color:var(--pink)!important;box-shadow:none!important;border:1px solid var(--pline)}
+.cp-world .cp-search .cp-grow{color:var(--pmut)}
+.cp-world .cp-stat{background:var(--paper2);color:var(--pink);border:1px solid var(--pline)}
+.cp-world .cp-pill{background:var(--paper2);color:var(--pink);border:1px solid var(--pline)}
+.cp-world .cp-wsq{box-shadow:var(--tileSh)!important}
+/* 중세 판타지: 양피지·나무·청동·밀랍 */
+.cp-root.cp-sty-fantasy{--bg:#2b2119;--bg2:#241b14;--bg3:#1b140e;--txt:#eadcbc;--mut:#b49f7c;--acc:#9b2f22;--onacc:#f6ead0;--hov:#3a2d22;--ink:#3b2a1a;--paper:#eadcba;--paper2:#f4ead3;--pink:#3b2a1a;--pmut:#7a6248;--pline:#cdb88f;--tile:radial-gradient(circle at 35% 30%,#e9c98a,#a8793c 60%,#6e4a22);--tileSh:0 0 0 2px #4a3218,0 3px 8px #0006,inset 0 1px 0 #fff6;font-family:"Noto Serif KR","Nanum Myeongjo","Batang",serif}
+.cp-sty-fantasy.cp-h{background:radial-gradient(120% 70% at 50% 30%,#00000000 55%,#5a3d1c55 100%),repeating-linear-gradient(8deg,#0000 0 9px,#7a5a3010 9px 10px),linear-gradient(170deg,#efe1bf,#d8c193)}
+.cp-sty-fantasy.cp-h .cp-bar,.cp-sty-fantasy.cp-h .cp-homebar{color:#3b2a1a;text-shadow:none}
+.cp-sty-fantasy.cp-h .cp-homebar button{color:#3b2a1a!important}
+.cp-sty-fantasy.cp-h .cp-bar .cp-grow,.cp-sty-eastern.cp-h .cp-bar .cp-grow{color:#5a4632}
+.cp-sty-fantasy.cp-h .cp-batt,.cp-sty-eastern.cp-h .cp-batt{background:#3b2a1a;color:#f4ead3}
+.cp-sty-fantasy .cp-bar,.cp-sty-fantasy .cp-homebar{background:#1b140e}
+.cp-sty-fantasy .cp-app{color:#3b2a1a;text-shadow:0 1px 0 #fff8;font-weight:700}
+.cp-sty-fantasy .cp-app .cp-ic{border-radius:50%}
+.cp-sty-fantasy .cp-wsq{background:linear-gradient(160deg,#6e4a22,#3b2a1a)!important;border:2px solid #a8793c}
+.cp-sty-fantasy .cp-wsq .cp-orb{background:radial-gradient(circle at 38% 35%,#e8f6ff,#8fd0ff 50%,#3a7fc0);box-shadow:0 0 14px #8fd0ffaa}
+.cp-sty-fantasy .cp-pill,.cp-sty-fantasy .cp-stat,.cp-sty-fantasy .cp-search{border:1px solid #a8793c!important}
+.cp-frame.s-fantasy{background:linear-gradient(145deg,#8a6236 0%,#5a3b1d 45%,#3a2410 100%);box-shadow:0 18px 50px #0008,inset 0 0 0 2px #c79a55,inset 0 0 0 5px #3a2410}
+/* 디젤펑크: 황동·리벳·베이클라이트·호박색 */
+.cp-root.cp-sty-diesel{--bg:#1d1b18;--bg2:#171512;--bg3:#25221d;--txt:#f0d9a8;--mut:#a68e62;--acc:#c9812a;--onacc:#1d1b18;--hov:#2e2a23;--ink:#1d1b18;--paper:#e6dcc4;--paper2:#f1ead8;--pink:#2a2520;--pmut:#6e6150;--pline:#c9b98f;--tile:linear-gradient(160deg,#d9b066,#9a6b2c 55%,#5e3f17);--tileSh:0 0 0 2px #2a1e0e,inset 0 0 0 3px #e7c98366,0 3px 6px #0007;font-family:"D2Coding","Courier New","Noto Sans KR",monospace}
+.cp-sty-diesel.cp-h{background:radial-gradient(#0000 2.2px,#0000 2.3px) 0 0/22px 22px,repeating-linear-gradient(90deg,#ffffff06 0 2px,#0000 2px 30px),linear-gradient(175deg,#3a352d,#1c1a16)}
+.cp-sty-diesel .cp-bar,.cp-sty-diesel .cp-homebar{background:#100f0d;color:#f0b654}
+.cp-sty-diesel.cp-h .cp-bar,.cp-sty-diesel.cp-h .cp-homebar{color:#f0b654}
+.cp-sty-diesel .cp-app{color:#f0d9a8;text-shadow:0 1px 2px #000}
+.cp-sty-diesel .cp-app .cp-ic{border-radius:10px}
+.cp-sty-diesel .cp-wsq{background:radial-gradient(circle at 50% 120%,#f5b84a33,#0000 60%),linear-gradient(160deg,#2a261f,#14120f)!important;border:2px solid #9a6b2c;color:#f5b84a}
+.cp-sty-diesel .cp-wsq .cp-big{text-shadow:0 0 10px #f5b84a88}
+.cp-sty-diesel .cp-wsq .cp-orb{background:radial-gradient(circle,#ffe2a1,#f0a33a 45%,#7a4a12);box-shadow:0 0 0 3px #9a6b2c,0 0 16px #f0a33a99}
+.cp-frame.s-diesel{background:radial-gradient(circle at 14px 14px,#f3d08a 0 3px,#0000 3.5px),radial-gradient(circle at calc(100% - 14px) 14px,#f3d08a 0 3px,#0000 3.5px),radial-gradient(circle at 14px calc(100% - 14px),#f3d08a 0 3px,#0000 3.5px),radial-gradient(circle at calc(100% - 14px) calc(100% - 14px),#f3d08a 0 3px,#0000 3.5px),linear-gradient(145deg,#e0b56a 0%,#a8772f 45%,#6b4716 100%);border-radius:22px;box-shadow:0 18px 50px #0008,inset 0 0 0 2px #5a3a10}
+/* SF·사이버펑크: 네온·홀로그램 */
+.cp-root.cp-sty-scifi{--bg:#0b1120;--bg2:#08101c;--bg3:#111a2e;--txt:#d5ecff;--mut:#6f8bb2;--acc:#14d9ff;--onacc:#03121c;--hov:#14213a;--ink:#03121c;--paper:#0d1628;--paper2:#122038;--pink:#d5ecff;--pmut:#7f9cc4;--pline:#1f3d63;--tile:linear-gradient(160deg,#14d9ff26,#b24bff26);--tileSh:0 0 0 1.5px #14d9ffaa,0 0 14px #14d9ff55,inset 0 0 12px #b24bff33;font-family:"Pretendard","Noto Sans KR",system-ui,sans-serif}
+.cp-sty-scifi.cp-h{background:linear-gradient(#14d9ff12 1px,#0000 1px) 0 0/100% 26px,linear-gradient(90deg,#14d9ff12 1px,#0000 1px) 0 0/26px 100%,radial-gradient(90% 60% at 50% 20%,#b24bff40,#0000 70%),linear-gradient(180deg,#0a0f1e,#04060d)}
+.cp-sty-scifi .cp-bar,.cp-sty-scifi .cp-homebar{background:#04060d;color:#14d9ff}
+.cp-sty-scifi.cp-h .cp-bar,.cp-sty-scifi.cp-h .cp-homebar{color:#14d9ff}
+.cp-sty-scifi .cp-app{color:#d5ecff;text-shadow:0 0 6px #14d9ff99}
+.cp-sty-scifi .cp-app .cp-ic svg{filter:drop-shadow(0 0 4px #14d9ff)}
+.cp-sty-scifi .cp-wsq{background:linear-gradient(160deg,#14d9ff22,#b24bff33)!important;border:1px solid #14d9ffaa}
+.cp-sty-scifi .cp-wsq .cp-big{text-shadow:0 0 12px #14d9ff}
+.cp-sty-scifi .cp-wsq .cp-orb{background:radial-gradient(circle,#fff,#ff4bd8 50%,#6a1aff);box-shadow:0 0 18px #ff4bd8}
+.cp-sty-scifi .cp-post{border-color:#14d9ff55}
+.cp-frame.s-scifi{background:linear-gradient(145deg,#1b2236,#06080f);box-shadow:0 18px 50px #000a,0 0 0 1px #14d9ff88,0 0 24px #14d9ff44,inset 0 0 0 1px #b24bff66}
+/* 동양·무협: 한지·옻칠·먹·주홍 */
+.cp-root.cp-sty-eastern{--bg:#221a16;--bg2:#1c1512;--bg3:#2c221d;--txt:#efe6d6;--mut:#a89784;--acc:#c0392b;--onacc:#fbf3e4;--hov:#33281f;--ink:#1a1412;--paper:#f1e9d8;--paper2:#f8f3e8;--pink:#241c18;--pmut:#7d6d5d;--pline:#d9cbb2;--tile:linear-gradient(160deg,#2b211c,#120d0b);--tileSh:0 0 0 2px #b8892f,0 3px 8px #0006;font-family:"Noto Serif KR","Nanum Myeongjo","Batang",serif}
+.cp-sty-eastern.cp-h{background:radial-gradient(60% 40% at 70% 22%,#c0392b22,#0000 70%),repeating-linear-gradient(115deg,#0000 0 14px,#8a6d4a0c 14px 15px),repeating-linear-gradient(25deg,#0000 0 19px,#8a6d4a0a 19px 20px),linear-gradient(180deg,#f4ecdb,#e3d5bb)}
+.cp-sty-eastern.cp-h .cp-bar,.cp-sty-eastern.cp-h .cp-homebar{color:#241c18;text-shadow:none}
+.cp-sty-eastern.cp-h .cp-homebar button{color:#241c18!important}
+.cp-sty-eastern .cp-bar,.cp-sty-eastern .cp-homebar{background:#120d0b}
+.cp-sty-eastern .cp-app{color:#241c18;text-shadow:0 1px 0 #fff9;font-weight:700}
+.cp-sty-eastern .cp-app .cp-ic{border-radius:14px}
+.cp-sty-eastern .cp-app .cp-ic svg{fill:#e8c46a}
+.cp-sty-eastern .cp-wsq{background:linear-gradient(160deg,#2b211c,#120d0b)!important;border:2px solid #b8892f;color:#f4ecdb}
+.cp-sty-eastern .cp-wsq .cp-orb{background:radial-gradient(circle at 40% 38%,#ff8a6a,#c0392b 60%,#7a1d14);box-shadow:0 0 0 4px #c0392b33}
+.cp-frame.s-eastern{background:linear-gradient(145deg,#3a2a22 0%,#160f0c 55%,#0a0706 100%);box-shadow:0 18px 50px #0008,inset 0 0 0 2px #b8892f,inset 0 0 0 4px #160f0c,inset 0 0 0 5px #c0392b}
 .cp-frame.s-flat{box-shadow:0 6px 18px #0003}
 .cp-frame.s-cartoon{border:3px solid #1f1b2e;box-shadow:6px 6px 0 #1f1b2e}
 /* 설정 */
@@ -677,11 +764,13 @@ export function setup(ctx) {
     if (tops.length) [...root.querySelectorAll('.cp-scroll, .cp-feed')].forEach((x, i) => { if (tops[i] != null) x.scrollTop = tops[i]; });
   }
   let renderedScreen = null;
+  const appName = (id) => worldNameOf(S.d?.world, id) || APPS.find((a) => a.id === id)?.name || id;
   function applyTheme() {
     const t = S.d?.theme || { style: 'glossy', palette: 'lavender', frame: 'silver' };
-    const c = themeColors(t);
+    const c = WORLD_LOOK[t.style] || themeColors(t);
     for (const k of ['w1', 'w2', 'acc', 'sq1', 'sq2', 'pl1', 'pl2', 'plt']) root.style.setProperty(`--${k}`, c[k]);
-    for (const st of ['glossy', 'flat', 'cartoon']) root.classList.toggle(`cp-sty-${st}`, t.style === st);
+    for (const st of Object.keys(STYLE_NAMES)) root.classList.toggle(`cp-sty-${st}`, t.style === st);
+    root.classList.toggle('cp-world', !!WORLD_LOOK[t.style]);
     if (frameEl) frameEl.className = `cp-frame f-${t.frame || 'silver'} s-${t.style || 'glossy'}`;
   }
   function statusBar() {
@@ -727,11 +816,12 @@ export function setup(ctx) {
     const flat = S.d.theme?.style === 'flat';
     const phoneCount = Object.values(S.d.threads).reduce((n, t) => n + t.length, 0);
     const greet = !c.known ? '안녕하세요' : (() => { const h = Math.floor(((c.min % 1440) + 1440) % 1440 / 60); return h < 5 ? '늦은 밤이에요' : h < 11 ? '좋은 아침' : h < 17 ? '좋은 오후' : h < 21 ? '좋은 저녁' : '편안한 밤'; })();
-    const appBtn = (a) => el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id, a.id === 'sns' ? { sns: { view: 'feed', id: '' } } : a.id === 'board' ? { cm: { view: 'list', board: '', id: '' } } : a.id === 'web' ? { wb: { view: 'home', id: '' } } : {}); } }, [
+    const nm = (a) => worldNameOf(S.d.world, a.id) || a.name;
+    const appBtn = (a0) => { const a = { ...a0, name: nm(a0) }; return el('button', { class: `cp-app${a.soon ? ' cp-soon' : ''}`, type: 'button', title: a.soon ? `${a.name} — 다음 단계에서` : a.name, onclick: () => { if (!a.soon) go(a.id, a.id === 'sns' ? { sns: { view: 'feed', id: '' } } : a.id === 'board' ? { cm: { view: 'list', board: '', id: '' } } : a.id === 'web' ? { wb: { view: 'home', id: '' } } : {}); } }, [
       el('div', { class: 'cp-ic cp-gl', style: `background:${flat ? a.bg[1] : `linear-gradient(160deg,${a.bg[0]},${a.bg[1]})`}`, html: GLYPH[a.id] }),
       el('span', { text: a.name }),
       badge[a.id] ? el('span', { class: 'cp-badge', text: String(badge[a.id]) }) : null,
-    ]);
+    ]); };
     const byId = Object.fromEntries(APPS.map((a) => [a.id, a]));
     return el('div', { class: 'cp-home' }, [
       el('div', { class: 'cp-wid' }, [
@@ -893,7 +983,7 @@ export function setup(ctx) {
       const mine = posts.filter((x) => x.from === id);
       const bio = id === 'me' ? S.d.me.bio : S.d.people[id]?.note || '';
       return el('div', { class: 'cp-sns', style: 'position:relative' }, [
-        v.view === 'me' ? head('SNS', [el('button', { class: 'cp-ib', type: 'button', title: '새 글 불러오기', html: I.redo, onclick: () => ask('snsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); }) })]) : head(w.name),
+        v.view === 'me' ? head(appName('sns'), [el('button', { class: 'cp-ib', type: 'button', title: '새 글 불러오기', html: I.redo, onclick: () => ask('snsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); }) })]) : head(w.name),
         v.view === 'me' ? tabs : null,
         el('div', { class: 'cp-feed' }, [
           el('div', { class: 'cp-prof' }, [el('div', { class: 'cp-banner', style: w.banner ? `background:${w.banner}` : undefined }), el('div', { class: 'cp-pin' }, [
@@ -913,7 +1003,7 @@ export function setup(ctx) {
     // 피드
     snsSeen();
     return el('div', { class: 'cp-sns', style: 'position:relative' }, [
-      head('SNS', [el('button', { class: 'cp-ib', type: 'button', title: '새 글 불러오기', html: I.redo, disabled: snsBusy('feed'), onclick: () => ask('snsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); }) }), el('button', { class: 'cp-ib', type: 'button', title: 'SNS 설정', text: '⚙', onclick: () => snsGo('cfg') })]),
+      head(appName('sns'), [el('button', { class: 'cp-ib', type: 'button', title: '새 글 불러오기', html: I.redo, disabled: snsBusy('feed'), onclick: () => ask('snsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); }) }), el('button', { class: 'cp-ib', type: 'button', title: 'SNS 설정', text: '⚙', onclick: () => snsGo('cfg') })]),
       tabs,
       el('div', { class: 'cp-feed' }, [
         snsBusy('feed') ? el('div', { class: 'cp-sbusy', text: '새 글 불러오는 중…' }) : null,
@@ -1021,7 +1111,7 @@ export function setup(ctx) {
     }
     // 게시판 목록
     return el('div', { class: 'cp-sns' }, [
-      head('커뮤니티', [], false),
+      head(appName('board'), [], false),
       el('div', { class: 'cp-feed' }, [
         ...boards.map((x) => {
           const n = commNew(x.id);
@@ -1122,7 +1212,7 @@ export function setup(ctx) {
     }
     if (v.view === 'page') {
       const p = W.pages.find((x) => x.id === v.id);
-      if (!p) return el('div', { class: 'cp-sns' }, [head('웹'), el('div', { class: 'cp-center cp-mut', text: '페이지가 없어요(기록에서 지워짐).' })]);
+      if (!p) return el('div', { class: 'cp-sns' }, [head(appName('web')), el('div', { class: 'cp-center cp-mut', text: '페이지가 없어요(기록에서 지워짐).' })]);
       const busy = snsBusy(`w:${p.id}`);
       return el('div', { class: 'cp-sns' }, [
         head(p.site || p.title, [el('button', { class: `cp-ib cp-wstar${p.mark ? ' cp-on' : ''}`, type: 'button', title: p.mark ? '즐겨찾기 빼기' : '즐겨찾기', html: p.mark ? wIcon.star : wIcon.starO, onclick: () => act(() => ask('webMark', { chatId: S.chatId, pageId: p.id })) })]),
@@ -1176,7 +1266,7 @@ export function setup(ctx) {
     const loadNews = () => ask('newsRefresh', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); });
     const recent = W.searches.slice(0, 6);
     return el('div', { class: 'cp-sns' }, [
-      head('웹', [el('button', { class: 'cp-ib', type: 'button', title: '즐겨찾기', html: wIcon.starO, onclick: () => wbGo('marks') }), el('button', { class: 'cp-ib', type: 'button', title: '방문 기록', text: '🕘', onclick: () => wbGo('hist') }), el('button', { class: 'cp-ib', type: 'button', title: '웹 설정', text: '⚙', onclick: () => wbGo('cfg') })], false),
+      head(appName('web'), [el('button', { class: 'cp-ib', type: 'button', title: '즐겨찾기', html: wIcon.starO, onclick: () => wbGo('marks') }), el('button', { class: 'cp-ib', type: 'button', title: '방문 기록', text: '🕘', onclick: () => wbGo('hist') }), el('button', { class: 'cp-ib', type: 'button', title: '웹 설정', text: '⚙', onclick: () => wbGo('cfg') })], false),
       el('div', { class: 'cp-feed' }, [
         el('div', { class: 'cp-wlogo', text: 'Search' }),
         bar(''),
@@ -1251,7 +1341,7 @@ export function setup(ctx) {
       el('div', { class: 'cp-mut', text: '이 채팅의 폰에만 적용돼요. 캐릭터에 맞게 채팅마다 다르게 둘 수 있어요.' }),
       el('b', { text: '스타일' }),
       chips(STYLE_NAMES, t.style, 'style'),
-      el('div', { class: 'cp-mut', text: '글로시: 반짝이는 유리 느낌 · 플랫: 그림자 없는 단색 · 카툰: 굵은 테두리와 도트 바탕' }),
+      el('div', { class: 'cp-mut', text: '글로시: 반짝이는 유리 느낌 · 플랫: 그림자 없는 단색 · 카툰: 굵은 테두리와 도트 바탕 · 중세 판타지·디젤펑크·SF·사이버·동양·무협: 세계관에 맞춘 테두리·바탕·글꼴·앱 안 색(이때는 색 테마·테두리를 따르지 않아요). 세계관 보정을 처음 만들 때 저절로 골라 두고, 여기서 바꿀 수 있어요.' }),
       el('b', { text: '색 테마' }),
       el('div', { class: 'cp-sws' }, [...Object.entries(THEMES).map(([k, c]) => sw(k, c)), sw('custom', themeColors({ ...t, palette: 'custom' }))]),
       t.palette === 'custom' ? el('div', { class: 'cp-colors' }, [colorIn('바탕 위', 'w1'), colorIn('바탕 아래', 'w2'), colorIn('강조', 'acc')]) : null,
@@ -1520,7 +1610,7 @@ export function setup(ctx) {
     for (const k of keys) sc.append(threadItem(k));
     const pick = el('select', {}, [el('option', { value: '', text: '새 문자 — 받는 사람' }), ...Object.values(S.d.people).map((p) => el('option', { value: p.id, text: p.name }))]);
     pick.addEventListener('change', () => { if (pick.value) openThread(threadKey.sms(pick.value)); });
-    return el('div', { class: 'cp-list' }, [el('div', { class: 'cp-lh', text: '문자' }), el('div', { class: 'cp-pad' }, [pick]), keys.length ? null : el('div', { class: 'cp-pad cp-mut', text: '디스코드 밖 사람(가족·현실 지인 등)과의 문자예요. 받는 사람이 없으면 「사람」에서 추가하세요.' }), sc]);
+    return el('div', { class: 'cp-list' }, [el('div', { class: 'cp-lh', text: appName('sms') }), el('div', { class: 'cp-pad' }, [pick]), keys.length ? null : el('div', { class: 'cp-pad cp-mut', text: '디스코드 밖 사람(가족·현실 지인 등)과의 문자예요. 받는 사람이 없으면 「사람」에서 추가하세요.' }), sc]);
   }
 
   // ── 나 ──
@@ -1703,6 +1793,17 @@ export function setup(ctx) {
         const fl = d.flow || { lines: [], pending: 0 };
         const lines = (a) => a.map((n) => `- ${n}`).join('\n');
         const jobOn = (k) => (d.snsBusy || []).includes(k);
+        // 세계관 보정(0.12.0): 이 세계에서 폰·앱이 무엇인지. 처음 연결할 때 한 번 만들고 그 뒤엔 이것만 쓴다
+        const wd = d.world || { text: '', modern: false, src: '', at: 0, tried: false };
+        const wState = jobOn('world') ? '만드는 중…' : wd.modern ? '현대 세계 — 바꾸지 않음' : wd.text ? (wd.src === 'edit' ? '직접 고친 것을 씀' : '자동으로 만든 것을 씀') : wd.tried ? '만들지 못함 — [다시 만들기]' : '아직 없음';
+        box.append(el('h4', { text: `세계관 보정 — 이 세계에서 폰·메신저·SNS·커뮤니티·웹·뉴스가 무엇인지 · ${wState}` }));
+        const gTa = el('textarea', { rows: 9, placeholder: '[세계] 검과 마법의 왕국\n[기기] 통신 수정 — 손바닥만 한 마력 수정판…\n[메신저] 전언 — …\n[커뮤니티] 길드 게시판 — …\n(비워 두고 저장하면 현대 세계로 씀)', value: D.guideText ?? wd.text, oninput: (e) => { D.guideText = e.target.value; } });
+        box.append(gTa, el('div', { class: 'cp-row' }, [
+          el('button', { class: 'cp-dbtn', type: 'button', text: '저장', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveWorld', { chatId: S.chatId, text: gTa.value }); D.guideText = null; }, '세계관 보정 저장') }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: jobOn('world') ? '만드는 중…' : '다시 만들기', disabled: D.busy || jobOn('world'), title: '캐릭터 카드·페르소나·켜진 로어북·첫 장면과 최근 장면을 읽어 새로 만듦(모델 1회)', onclick: () => dact(async () => { D.guideText = null; const r = await ask('worldMake', { chatId: S.chatId }, 180000); if (r.state) S.d = r.state; drawer.flash(r.result?.modern ? '현대 세계로 판단했어요(바꿀 것 없음).' : `세계관 보정을 만들었어요(${r.result?.lines || 0}줄).`); }) }),
+          el('button', { class: 'cp-dbtn', type: 'button', text: '현대로(끄기)', disabled: D.busy, onclick: () => dact(async () => { S.d = await ask('saveWorld', { chatId: S.chatId, text: '', modern: true }); D.guideText = null; }, '세계관 보정 끔') }),
+        ]));
+        box.append(el('div', { class: 'cp-hint', text: '처음 이 채팅에 폰을 연결할 때 한 번 저절로 만들어요(모델 1회). 그 뒤로는 여기 적힌 것을 답장·SNS·커뮤니티·웹·뉴스와 본편에 넣는 글에 계속 써요. 줄 머리([기기]·[메신저]·[커뮤니티]…)는 그대로 두고 뒤를 고치면 돼요.' }));
         box.append(el('h4', { text: `본편 기억 — 폰 안 생성(SNS·답장·선톡)이 참고 ${st.at ? `· 그 뒤 본편 ${st.behind}개` : '· 아직 정리 전'}` }));
         const wTa = el('textarea', { rows: 5, placeholder: '세계(한 줄에 하나)', value: D.worldText ?? lines(st.world), oninput: (e) => { D.worldText = e.target.value; } });
         const pTa = el('textarea', { rows: 7, placeholder: '줄거리(한 줄에 하나)', value: D.plotText ?? lines(st.plot), oninput: (e) => { D.plotText = e.target.value; } });
@@ -1729,6 +1830,7 @@ export function setup(ctx) {
         const conn = el('select', { onchange: (e) => { ns.connectionId = e.target.value; } }, connOpts(ns.connectionId, '본편 연결과 같음'));
         const num = (k, label, min, max) => el('label', {}, [label, el('input', { type: 'number', min: String(min), max: String(max), value: String(ns[k]), oninput: (e) => { ns[k] = Number(e.target.value); } })]);
         const auto = el('input', { type: 'checkbox', checked: ns.autoOrganize, onchange: (e) => { ns.autoOrganize = e.target.checked; } });
+        const wAuto = el('input', { type: 'checkbox', checked: ns.worldAuto !== false, onchange: (e) => { ns.worldAuto = e.target.checked; } });
         const save = el('button', { class: 'cp-dbtn cp-p', type: 'button', text: '설정 저장', disabled: D.busy, onclick: () => dact(async () => { const { prompts: _p, ...rest } = ns; const r = await ask('saveSettings', { settings: rest }); D.settings = r.settings; D.kindState = r.kindState || D.kindState; D.ns = null; if (S.d) S.d.settings = D.settings; }, '설정 저장 — 다음 생성부터 적용') });
         box.append(
           el('label', {}, ['기본 연결 — 종류별 연결을 비우면 이것을 써요', conn]),
@@ -1736,6 +1838,8 @@ export function setup(ctx) {
           num('recentLimit', '본편에 원문으로 넣을 최근 폰 메시지 수', 5, 120),
           hint('본편 응답을 만들 때, 아직 기억으로 정리 안 된 폰 메시지 중 최근 몇 통을 원문 그대로 넣을지. 많을수록 본편이 폰 대화를 자세히 알지만 프롬프트가 길어져요.'),
           el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [auto, '폰 메시지가 쌓이면 자동으로 기억 정리']),
+          el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, [wAuto, '처음 연결한 채팅에서 세계관 보정 자동으로 만들기(모델 1회)']),
+          hint('판타지·디젤펑크처럼 현대가 아닌 세계면 폰·메신저·SNS·커뮤니티·웹·뉴스를 그 세계의 물건으로 바꿔 쓰도록 채팅마다 한 번 정해 둬요. 끄면 서랍 「세계관 보정」에서 직접 쓰거나 [다시 만들기]를 눌러요.'),
           num('organizeAt', '자동 정리 기준(정리 안 된 메시지 수)', 10, 200),
           hint('정리 안 된 폰 메시지가 이만큼 쌓이면 최근 8통만 남기고 나머지를 「폰 기억」 줄로 줄여요(모델 1회).'),
           num('sendMinutes', '내가 메시지 1통 보낼 때 흐르는 분', 0, 30),

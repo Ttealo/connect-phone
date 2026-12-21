@@ -423,7 +423,8 @@ export function cleanServer(s = {}) {
   };
 }
 // ── 테마(폰마다: 캐릭터에 맞게) ──
-export const STYLES = ['glossy', 'flat', 'cartoon'];
+export const STYLES = ['glossy', 'flat', 'cartoon', 'fantasy', 'diesel', 'scifi', 'eastern'];
+export const WORLD_STYLES = { 판타지: 'fantasy', 디젤펑크: 'diesel', SF: 'scifi', 동양: 'eastern' };
 export const FRAMES = ['silver', 'black', 'white', 'pink', 'gold'];
 const HEX = /^#[0-9a-f]{6}$/i;
 export function cleanTheme(t = {}) {
@@ -432,6 +433,7 @@ export function cleanTheme(t = {}) {
     style: STYLES.includes(r.style) ? r.style : 'glossy',
     palette: /^[a-z]{2,16}$/.test(r.palette || '') ? r.palette : 'lavender',
     frame: FRAMES.includes(r.frame) ? r.frame : 'silver',
+    user: r.user === true, // 0.12.0: 사용자가 꾸미기에서 직접 고른 적이 있음(세계관 보정이 스타일을 바꾸지 않음)
     custom: { w1: HEX.test(r.custom?.w1 || '') ? r.custom.w1 : '#7a7ea6', w2: HEX.test(r.custom?.w2 || '') ? r.custom.w2 : '#6c6a9c', acc: HEX.test(r.custom?.acc || '') ? r.custom.acc : '#5865f2' },
   };
 }
@@ -539,6 +541,7 @@ export function cleanPhone(raw, chatId = '') {
     marks: cleanMarks(r.marks),
     flow: cleanFlow(r.flow),
     story: cleanStory(r.story),
+    world: cleanWorld(r.world),
     notifs: (Array.isArray(r.notifs) ? r.notifs : []).filter((n) => n && typeof n.text === 'string').map(cleanNotif).slice(-60),
     memory: { notes: (Array.isArray(r.memory?.notes) ? r.memory.notes : []).map((n) => str(n, 400).trim()).filter(Boolean).slice(-80), upto: Number(r.memory?.upto) || 0, at: Number(r.memory?.at) || 0 },
     seq,
@@ -703,6 +706,31 @@ Output only these two parts, nothing else:
 - Continue from the previous plot and add the new scenes. Merge older events more briefly. The last line is the current situation.
 - Keep relationship changes, promises and events that could become rumors. For secrets, note who knows (e.g. "(헨리만 앎)").
 - The protagonist is {{owner}}. Each line under 120 Korean characters. Write in Korean.`,
+  world: `You read the setting of a role-play story and decide what "the phone" and its apps are inside that world, so that a phone add-on fits the world.
+The add-on shows a phone with: messenger (DMs, group servers with channels), text messages to people outside the messenger, an SNS feed, community boards, web search and pages, and news. These features stay; only what they ARE in this world changes.
+
+Decide from the world itself (era, technology, magic, society), not from genre labels. Examples only: a fantasy world → a palm-sized communication crystal, a guild notice board, a library index, a herald's bulletin; a dieselpunk world → a valve radio-telegraph handset, a pneumatic-post board, a telegraph exchange directory, newsreels and broadsheets; a modern world → the ordinary smartphone and internet.
+
+If the world is modern (smartphones and the internet exist as in real life), write only:
+[현대 그대로] 예
+
+Otherwise write only these lines, in Korean, nothing else:
+[세계] the world in a few words (e.g. 검과 마법의 왕국, 디젤펑크 항구 도시)
+[기기] name — what it is, who has one, how it works (1 sentence)
+[메신저] name — what a DM and a group channel are here
+[문자] name — how people without the device are reached
+[SNS] name — the public place where people share news of themselves
+[커뮤니티] name — what the boards are, who posts, how anonymous posting works here
+[웹] name — what searching and opening a "page" is here
+[뉴스] name — where public news comes from
+[사진] name — what an attached picture is here
+[반응] what a like / upvote is here
+[분위기] 1-3 lines: how people write on it (formality, slang, cost or limits, taboos, who listens in)
+[피할 말] words that must never appear because they don't exist in this world (e.g. 스마트폰, 인터넷, 앱, 와이파이)
+[화면] the closest screen look, exactly one of: 판타지 | 디젤펑크 | SF | 동양 | 현대
+
+- Use names and details the story already has (places, orders, guilds, institutions) when they fit. Don't invent big new lore.
+- Keep each line under 120 Korean characters.`,
   inject: `Rules:
 - The scene continues from the "Now" time and place above. Don't skip time that passed on the phone.
 - Each phone conversation is known only to those in it. Anyone absent doesn't know its content.
@@ -730,6 +758,7 @@ export const PROMPT_INFO = {
   organize: { label: '폰 기억 정리(DM 장기 기억)', vars: {} },
   flow: { label: '폰 흐름 정리(SNS·커뮤니티·웹·뉴스 줄거리)', vars: { owner: '폰 주인' } },
   story: { label: '본편 기억 정리(세계·줄거리)', vars: { owner: '주인공(페르소나)' } },
+  world: { label: '세계관 보정 만들기(채팅마다 처음 한 번)', vars: {} },
   inject: { label: '본편에 넣는 규칙', vars: {} },
   voice: { label: '인물 말투 지침(메신저·SNS·커뮤니티에 붙음)', vars: {} },
 };
@@ -755,7 +784,7 @@ export const KINDS = {
   sns: { label: 'SNS', keys: ['feed', 'snsReact'], voice: true },
   comm: { label: '커뮤니티', keys: ['board', 'commReact'], voice: true },
   web: { label: '웹', keys: ['search', 'page', 'news'], voice: false },
-  memo: { label: '정리', keys: ['organize', 'flow', 'story'], voice: false },
+  memo: { label: '정리', keys: ['organize', 'flow', 'story', 'world'], voice: false },
 };
 export const KIND_IDS = Object.keys(KINDS);
 export const kindOf = (promptKey) => KIND_IDS.find((k) => KINDS[k].keys.includes(promptKey)) || '';
@@ -802,8 +831,9 @@ export function presetText(picks, blocks, kind, { owner = '', names = '' } = {})
   return out.length ? `[Guidance picked from the main-story preset — if it conflicts with the output format above, the format above wins]\n${out.join('\n\n')}` : '';
 }
 // system 끝에 붙일 글: 말투 지침(메신저·SNS·커뮤니티) → 고른 프리셋 블록 → 종류별 더할 지침 → 한국어 자연화
-export function systemExtras({ kind, prompts, preset = '', extra = '', korean = false } = {}) {
+export function systemExtras({ kind, prompts, preset = '', extra = '', korean = false, world = '' } = {}) {
   return [
+    world,
     KINDS[kind]?.voice ? fillPrompt('voice', {}, prompts) : '',
     preset,
     extra && extra.trim() ? `[Extra guidance for ${KINDS[kind]?.label || kind}]\n${extra.trim()}` : '',
@@ -917,6 +947,50 @@ export function cleanStory(x) {
   const r = x && typeof x === 'object' ? x : {};
   return { world: cleanLines(r.world, 14), plot: cleanLines(r.plot, 20), upto: str(r.upto, 80), uptoIdx: Number.isFinite(r.uptoIdx) ? r.uptoIdx : -1, at: Number(r.at) || 0 };
 }
+// ── 세계관 보정(0.12.0): 채팅마다 처음 한 번 모델이 이 세계에서 폰·앱이 무엇인지 정해 두고, 그 뒤 모든 폰 생성·본편 글에 쓴다 ──
+// text = 보정 지침 줄(사용자가 고칠 수 있음), modern = 현대 세계라 바꿀 것 없음, src = auto|edit, tried = 자동으로 한 번 시도했음
+export function cleanWorld(x) {
+  const r = x && typeof x === 'object' ? x : {};
+  const text = str(r.text, 2400).replace(/\r\n/g, '\n').trim();
+  return { text, modern: r.modern === true, src: ['auto', 'edit'].includes(r.src) ? r.src : '', at: Number(r.at) || 0, tried: r.tried === true };
+}
+// 모델 답 → 보정 지침. 「[현대 그대로] 예」면 modern
+export function parseWorldGuide(raw) {
+  const t = String(raw || '').replace(/```[a-z]*\n?|```/g, '').replace(/\r\n/g, '\n');
+  const lines = t.split('\n').map((l) => l.trim()).filter((l) => /^\[[^\]]{1,12}\]/.test(l));
+  if (lines.some((l) => /^\[현대 그대로\]\s*(예|yes)/i.test(l))) return { text: '', modern: true, ok: true };
+  const scr = lines.find((l) => l.startsWith('[화면]'))?.slice(4).trim() || '';
+  const screen = Object.entries(WORLD_STYLES).find(([k]) => scr.startsWith(k))?.[1] || '';
+  const keep = lines.filter((l) => !/^\[(현대 그대로|화면)\]/.test(l)).map((l) => l.slice(0, 200));
+  return { text: keep.join('\n'), modern: false, ok: keep.some((l) => l.startsWith('[기기]')), screen };
+}
+const guideLine = (w, tag) => (w?.text || '').split('\n').find((l) => l.startsWith(`[${tag}]`))?.slice(tag.length + 2).trim() || '';
+// 기기 이름(「통신 수정 — …」의 앞부분). 보정이 없거나 현대면 ''
+export const worldDevice = (w) => (!w || w.modern ? '' : guideLine(w, '기기').split(/\s+[—–-]\s+|:/)[0].trim().slice(0, 30));
+// 모든 폰 생성 system 앞에 붙일 글
+export function worldBlock(w) {
+  if (!w || w.modern || !w.text.trim()) return '';
+  return `[This story's world — what the phone and its apps are here]
+Everything in these instructions that says phone, messenger, DM, channel, text message, SNS, feed, community, board, web, search, page, news, photo or like means its in-world equivalent below. Write every message, post, comment, search result, page and headline as something that exists in this world: its objects, institutions, slang and limits. People never mention smartphones, the internet, apps or other things this world doesn't have. The output format lines (DM, 문자, 채널, SNS, [글 …], [사진], [좋아요], [추천], [결과], [페이지], [뉴스 …]) stay exactly as specified — only their meaning changes.
+${w.text.trim()}`;
+}
+// 세계관 보정 만들기: 채팅 이름·주연 카드·페르소나·켜진 로어북·첫 장면과 최근 장면
+const cutW = (t, n) => { const x = String(t || '').trim(); return x.length > n ? `${x.slice(0, n)}…` : x; };
+export function buildWorldMessages({ chatName = '', cards = [], persona = null, world = [], scenes = '', story = null, prompts } = {}) {
+  const parts = [
+    chatName ? `[Chat] ${chatName}` : '',
+    ...cards.slice(0, 3).map((c) => `[Character card — ${c.name}]\n${cutW(c.text, 2500)}`),
+    persona?.text ? `[The protagonist — ${persona.name}]\n${cutW(persona.text, 1000)}` : '',
+    world.length ? `[World notes (lorebook)]\n${world.slice(0, 8).map((e) => `- ${e.name ? `${e.name}: ` : ''}${cutW(e.content, 600)}`).join('\n')}` : '',
+    story?.world?.length ? `[World so far]\n${story.world.map((l) => `- ${l}`).join('\n')}` : '',
+    scenes ? `[Scenes]\n${cutW(scenes, 3500)}` : '',
+  ].filter(Boolean);
+  return [
+    { role: 'system', content: fillPrompt('world', {}, prompts) },
+    { role: 'user', content: `${parts.join('\n\n') || '(no setting given — judge it as a modern world)'}\n\nWrite the lines now.` },
+  ];
+}
+
 export const FLOW_AUTO = 10; // 정리 안 된 폰 흐름이 이만큼 쌓이면 저절로 정리
 // 정리 안 된 것: 새 글·새 댓글(글마다 정리한 댓글 수를 기억), 새 검색·페이지·뉴스(seq)
 export function flowPending(phone, sns = [], comm = [], news = []) {
@@ -1652,7 +1726,9 @@ export function buildInjection({ view, phone, fold, clock, personaName, recentLi
   const fresh = shown.filter((m) => idxOf(m.after, m.afterIdx) >= lastAssistant).length;
   const lines = [
     '<connect_phone>',
-    `[Connect Phone — ${me}'s phone. It is linked to this chat; what happens on the phone really happens in this story]`,
+    worldDevice(phone.world)
+      ? `[Connect Phone — ${me}'s ${worldDevice(phone.world)} (this world's "phone"). It is linked to this chat; what happens on it really happens in this story. In this world: ${phone.world.text.split('\n').filter((l) => /^\[(기기|메신저|문자|SNS|커뮤니티|뉴스)\]/.test(l)).map((l) => l.replace(/^\[([^\]]+)\]\s*/, '$1 = ')).join(' / ')}. In the story, call these by their in-world names, never smartphone, app or internet]`
+      : `[Connect Phone — ${me}'s phone. It is linked to this chat; what happens on the phone really happens in this story]`,
     `Now: ${clock.known ? `${clock.approx ? 'about ' : ''}${fmtFull(clock.min)} (${fmtLabel(clock.min)})` : 'not set'}${clock.place ? ` · place: ${clock.place}` : ''}${clock.since ? ` · ${fmtSpan(clock.since)} passed on the phone since the last scene` : ''}`,
   ];
   if (!clock.known) lines.push(clock.raw ? `(The last record "${clock.raw}" could not be read as a date and time. Write it again in this block as YYYY-MM-DD HH:MM.)` : '(No time has been set yet. Pick a date and time that fits the scene and write it in this block.)');
