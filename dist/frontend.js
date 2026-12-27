@@ -1994,6 +1994,10 @@ const CSS = `
 .cp-col{display:flex;flex-direction:column;gap:8px}
 .cp-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .cp-pad{padding:12px 14px}
+/* 좁은 화면: 서랍에서 폰을 열어도 서랍 뒤에 숨지 않게 */
+@media (max-width:700px){.cp-mount{z-index:10050!important}}
+/* 스크롤 칸 안의 카드가 눌려 줄어들면 넘치는 게 없어 스크롤이 안 된다(overflow:hidden 카드). 줄지 않게 한다 */
+.cp-scroll>*,.cp-feed>*,.cp-home>*,.cp-rail>*{flex-shrink:0}
 .cp-mut{color:var(--mut);font-size:12px}
 .cp-err{background:#f23f4322;color:#ff8a8c;padding:8px 12px;font-size:12px}
 .cp-btn{background:var(--acc)!important;color:#fff!important;border-radius:6px!important;padding:8px 14px!important;font-weight:600}
@@ -2001,7 +2005,7 @@ const CSS = `
 .cp-btn.cp-danger{background:#da373c!important}
 .cp-btn:disabled{opacity:.5;cursor:default}
 .cp-link{color:#00a8fc!important;font-size:12px}
-.cp-home{flex:1;min-height:0;display:flex;flex-direction:column;padding:6% 7% 4px;gap:14px;overflow-y:auto}
+.cp-home{flex:1;min-height:0;display:flex;flex-direction:column;padding:6% 7% 4px;gap:14px;overflow-y:auto;overscroll-behavior:contain}
 .cp-wid{display:grid;grid-template-columns:1fr 1.05fr;gap:12px;margin-top:auto}
 .cp-gl{position:relative;overflow:hidden;box-shadow:0 10px 24px #1b1f3a40,inset 0 1px 0 #ffffffb0,inset 0 -1px 0 #0000001a}
 .cp-gl::after{content:"";position:absolute;inset:0 0 52% 0;background:linear-gradient(#ffffff55,#ffffff00);pointer-events:none;border-radius:inherit}
@@ -2433,7 +2437,6 @@ export function setup(ctx) {
   const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), 250); };
   // 설정을 누르면 무엇이 바뀌었는지 작게 알려 주고(토스트), 다시 그려도 스크롤 자리를 지킨다
   let lastTap = null; // { msg, at }
-  let keepScroll = false;
   let toastT = null;
   const toast = (msg, bad = false) => {
     root.querySelector('.cp-toast')?.remove();
@@ -2465,10 +2468,10 @@ export function setup(ctx) {
     const busy = st?.kind === 'busy';
     const btn = el('button', { class: 'cp-btn cp-sec cp-act', type: 'button', text: busy ? busyText : label, disabled: busy, onclick: async () => {
       S.actRes[key] = { kind: 'busy', text: `${busyText} 끝나면 결과가 여기 남아요.` };
-      keepScroll = true; render();
+      render();
       try { S.actRes[key] = await run(); } catch (e) { S.actRes[key] = { kind: 'bad', text: `실패 — ${e.message}` }; }
       S.actRes[key].at = new Date().toTimeString().slice(0, 5);
-      keepScroll = true; render(); drawer.render();
+      render(); drawer.render();
     } });
     return el('div', { class: 'cp-col', style: 'gap:6px' }, [btn, st ? el('div', { class: `cp-res cp-${st.kind}`, text: `${st.text}${st.at ? `  (${st.at})` : ''}` }) : null]);
   };
@@ -2511,7 +2514,6 @@ export function setup(ctx) {
     try { const r = await fn(); if (r && 'connected' in r) S.d = r; S.error = ''; } catch (e) { S.error = e.message; ok = false; }
     const tap = lastTap && Date.now() - lastTap.at < 60000 ? lastTap : null; // 누른 것(저장을 기다리는 동안 버블로 기록됨)
     lastTap = null;
-    keepScroll = true;
     render(); drawer.render();
     if (!ok) toast(`저장하지 못했어요 — ${S.error}`, true);
     else if (tap?.msg) { toast(tap.msg); S.saved = { ...tap, screen: S.screen, at: Date.now() }; markSaved(); }
@@ -2576,14 +2578,17 @@ export function setup(ctx) {
       let vis = false;
       win = { show: () => { vis = true; m.setVisible(true); }, hide: () => { vis = false; m.setVisible(false); }, visible: () => vis, destroy: () => m.destroy() };
     } else {
-      const h = Math.max(520, Math.min(820, window.innerHeight - 60));
-      const w = Math.round(h * 0.48);
-      const fw = ctx.ui.createFloatWidget({ width: w, height: h, initialPosition: { x: Math.max(8, window.innerWidth - w - 28), y: Math.max(8, Math.round((window.innerHeight - h) / 2)) }, snapToEdge: false, tooltip: '커넥트폰', chromeless: true, touchScrollMode: 'native' });
+      const sizeOf = () => { const h = Math.min(820, Math.max(360, window.innerHeight - 32)); return { h, w: Math.max(300, Math.round(h * 0.48)) }; };
+      const { w, h } = sizeOf();
+      const fw = ctx.ui.createFloatWidget({ width: w, height: h, initialPosition: { x: Math.max(8, window.innerWidth - w - 48), y: 16 }, snapToEdge: false, tooltip: '커넥트폰', chromeless: true, touchScrollMode: 'native' });
       frameEl = el('div', { class: 'cp-frame f-silver s-glossy', style: `width:${w}px;height:${h}px;box-sizing:border-box` }, [el('div', { style: 'width:100%;height:100%;border-radius:26px;overflow:hidden' }, [root])]);
       fw.root.append(frameEl);
       if (!removeStyle) fw.root.append(el('style', { text: CSS }));
       fw.setVisible(false);
-      win = { show: () => fw.setVisible(true), hide: () => fw.setVisible(false), visible: () => fw.isVisible(), destroy: () => fw.destroy() };
+      // 창을 줄이면 폰 아래가 화면 밖으로 나가 끝까지 내릴 수 없었다. 창 크기에 맞춰 다시 잰다
+      const onResize = () => { const n = sizeOf(); try { fw.setSize?.(n.w, n.h); } catch { return; } frameEl.style.width = `${n.w}px`; frameEl.style.height = `${n.h}px`; };
+      window.addEventListener('resize', onResize);
+      win = { show: () => fw.setVisible(true), hide: () => fw.setVisible(false), visible: () => fw.isVisible(), destroy: () => { window.removeEventListener('resize', onResize); fw.destroy(); } };
     }
   } catch {
     try {
@@ -2595,12 +2600,14 @@ export function setup(ctx) {
   }
   // 폰 안을 누르는 것이 창 끌기로 번지지 않게(상태 줄로만 옮김)
   for (const ev of ['pointerdown', 'mousedown', 'touchstart']) root.addEventListener(ev, (e) => { if (!e.target.closest?.('.cp-bar')) e.stopPropagation(); }, { passive: true });
+  // 폰이 열려 있는지 화면(CSS)이 알 수 있게 <html data-cp-open>
+  const markOpen = (on) => { try { document.documentElement.toggleAttribute('data-cp-open', on); } catch {} };
   const toggle = (force) => {
     if (!win) return;
     const open = force ?? !win.visible();
-    if (open) { win.show(); refresh(); return; }
+    if (open) { win.show(); markOpen(true); refresh(); return; }
     const was = win.visible();
-    win.hide();
+    win.hide(); markOpen(false);
     // 본편으로 돌아갈 때: 쌓인 SNS·커뮤니티·웹·뉴스를 줄거리로 한 번 정리(기다리지 않음)
     if (was && S.chatId && S.d?.connected && S.d.flow?.pending) ask('recap', { chatId: S.chatId }).catch(() => {});
   };
@@ -2620,10 +2627,10 @@ export function setup(ctx) {
       return;
     }
     chatParts = null;
-    // 저장 뒤 다시 그릴 때는(같은 화면이면) 스크롤 자리를 지킨다
-    const keep = keepScroll && renderedScreen === S.screen;
-    keepScroll = false;
-    const tops = keep ? [...root.querySelectorAll('.cp-scroll, .cp-feed')].map((x) => x.scrollTop) : [];
+    // 같은 화면을 다시 그릴 때는(저장·새 글·본편 응답) 스크롤 자리를 지킨다
+    const view = viewKey();
+    const keep = renderedView === view;
+    const tops = keep ? [...root.querySelectorAll(SCROLLERS)].map((x) => x.scrollTop) : [];
     applyTheme();
     root.classList.toggle('cp-h', !S.d?.connected || S.screen === 'home' || !['msg', 'chat', 'sms', 'me', 'clock', 'people', 'sns', 'set', 'board', 'web', 'noti'].includes(S.screen));
     root.replaceChildren(statusBar(), screenEl(), el('div', { class: 'cp-homebar' }, [
@@ -2633,10 +2640,15 @@ export function setup(ctx) {
     ]));
     if (renderedScreen !== S.screen) S.saved = null; // 다른 화면으로 가면 저장 표시를 지운다
     renderedScreen = S.screen;
+    renderedView = view;
     markSaved();
-    if (tops.length) [...root.querySelectorAll('.cp-scroll, .cp-feed')].forEach((x, i) => { if (tops[i] != null) x.scrollTop = tops[i]; });
+    if (tops.length) [...root.querySelectorAll(SCROLLERS)].forEach((x, i) => { if (tops[i] != null) x.scrollTop = tops[i]; });
   }
   let renderedScreen = null;
+  let renderedView = null;
+  const SCROLLERS = '.cp-scroll, .cp-feed, .cp-home, .cp-rail';
+  // 지금 보는 화면을 가리키는 값. 이게 같으면 같은 화면이다
+  const viewKey = () => JSON.stringify([S.chatId, S.screen, S.server, S.thread, S.sns?.view, S.sns?.id, S.cm?.view, S.cm?.board, S.cm?.id, S.wb, !!S.members, S.edit?.kind, S.edit?.id]);
   const appName = (id) => worldNameOf(S.d?.world, id) || APPS.find((a) => a.id === id)?.name || id;
   function applyTheme() {
     const t = S.d?.theme || { style: 'glossy', palette: 'lavender', frame: 'silver' };
@@ -3855,6 +3867,7 @@ export function setup(ctx) {
     try { action?.destroy?.(); } catch {}
     try { tab.destroy?.(); } catch {}
     try { win?.destroy(); } catch {}
+    markOpen(false);
     try { removeStyle?.(); } catch {}
   };
 }
