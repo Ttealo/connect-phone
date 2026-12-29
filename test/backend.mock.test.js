@@ -865,3 +865,81 @@ test('세계관 화면: 꾸미기를 고른 적 없으면 보정이 스타일을
   await h.ask('worldMake', { chatId: 'chat1' });
   assert.equal(h.files.get('user1|chats/chat1.json').theme.style, 'diesel');
 });
+
+// 0.14.0: 본편에서 온 글의 반응
+const storyMsg = (id, sns, title) => ({ id, role: 'assistant', content: `영상이 퍼지며 반응 폭발. 좋아요 3,204개.\n<KiraFeed stat="좋아요 3204" replies="목격자;미쳤다;방금" />\n<connect>\nSNS 콜백: ${sns}\n커뮤 동네/ㅇㅇ(주민): ${title} | 본문\n</connect>` });
+const REACT = '[글 1]\n[추천] 3,204\n[댓글] 콜백지킴이: 미쳤다\n[댓글] 하루: 내가 쓴 척\n[글 2]\n[추천] 57\n[댓글] 문래주민 (문래주민): 나도 봄\n[댓글] ㅇㅇ (ㅇㅇ): 어디임';
+const until = async (f) => { for (let i = 0; i < 200; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 5)); } throw new Error('시간 초과'); };
+const ended = (h, messageId, extra = {}) => h.handlers.on.GENERATION_ENDED({ chatId: 'chat1', messageId, ...extra }, 'user1');
+async function storyHost(replies) {
+  const h = fakeHost({ replies });
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  await h.ask('saveBoard', { chatId: 'chat1', board: { name: '동네', anon: false, auto: false } });
+  await h.ask('saveCfg', { chatId: 'chat1', cfg: { snsAuto: false, dm: false, newsAuto: false, storyEvery: 0 } });
+  return h;
+}
+const st = (h) => h.ask('state', { chatId: 'chat1' });
+
+test('본편 글 반응: 응답마다 1회로 묶음, 본편 원문·수치 전달, 내 이름 댓글은 버림', async () => {
+  const h = await storyHost([REACT]);
+  h.messages.chat1.push(storyMsg('a2', '오늘 출동 영상', '균열 봤냐'));
+  ended(h, 'a2');
+  await until(async () => (await st(h)).sns[0].seeded);
+  let s = await st(h);
+  assert.equal(h.calls.length, 1);
+  assert.equal(s.sns[0].likes, 3204);
+  assert.deepEqual(s.sns[0].comments.map((k) => k.text), ['미쳤다']);
+  assert.equal(s.sns[0].comments[0].from, 'x:콜백지킴이'); // 인물 콜백이 아니라 딴 계정
+  assert.equal(s.comm[0].up, 57);
+  assert.deepEqual(s.comm[0].comments.map((k) => [k.shown, k.text]), [['문래주민', '나도 봄'], ['ㅇㅇ', '어디임']]);
+  assert.ok(s.comm[0].views > 57);
+  const req = h.calls[0].messages.map((m) => m.content).join('\n');
+  assert.match(req, /replies="목격자;미쳤다;방금"/);
+  assert.match(req, /\[글 1\] SNS — 콜백: 오늘 출동 영상/);
+  assert.match(req, /\[글 2\] 「동네」/);
+  assert.doesNotMatch(req, /<connect>/);
+  // 같은 응답이 또 끝나거나(이어 쓰기) 글이 없는 응답이면 부르지 않음
+  ended(h, 'a2'); ended(h, 'a1'); await h.idle();
+  assert.equal(h.calls.length, 1);
+});
+
+test('본편 글 반응: 다시 뽑으면 예전 반응이 안 붙고 새로 씀, 되돌리면 예전 것 그대로', async () => {
+  const h = await storyHost([REACT, '[글 1]\n[추천] 5\n[글 2]\n[추천] 2']);
+  h.messages.chat1.push(storyMsg('a2', '첫 글', '첫 제목'));
+  ended(h, 'a2');
+  await until(async () => (await st(h)).sns[0].seeded);
+  h.messages.chat1[2] = storyMsg('a2', '다른 글', '다른 제목');
+  let s = await st(h);
+  assert.deepEqual([s.sns[0].likes, s.sns[0].comments.length, s.comm[0].up, s.sns[0].seeded], [0, 0, 0, false]);
+  ended(h, 'a2', { generationType: 'swipe' });
+  await until(async () => (await st(h)).sns[0].seeded);
+  assert.equal((await st(h)).sns[0].likes, 5);
+  h.messages.chat1[2] = storyMsg('a2', '첫 글', '첫 제목');
+  assert.equal((await st(h)).sns[0].likes, 3204);
+  assert.equal(h.calls.length, 2);
+});
+
+test('본편 글 반응: 끄면 저절로 안 부르고, 버튼은 그 글만. 내가 먼저 단 댓글·좋아요는 남음', async () => {
+  const h = await storyHost(['[글 1]\n[추천] 40\n[댓글] 목격자: 오']);
+  await h.ask('saveCfg', { chatId: 'chat1', cfg: { storyReact: false } });
+  h.messages.chat1.push(storyMsg('a2', '지난 글', '지난 제목'));
+  ended(h, 'a2'); await h.idle();
+  assert.equal(h.calls.length, 0);
+  let s = await st(h);
+  await h.ask('snsLike', { chatId: 'chat1', postId: s.sns[0].id });
+  await h.ask('storyReact', { chatId: 'chat1', postId: s.sns[0].id });
+  await until(async () => (await st(h)).sns[0].seeded);
+  s = await st(h);
+  assert.deepEqual([s.sns[0].likes, s.sns[0].liked, s.comm[0].seeded, h.calls.length], [41, true, false, 1]);
+  assert.doesNotMatch(h.calls[0].messages.map((m) => m.content).join('\n'), /\[글 2\] 「/);
+});
+
+test('본편 글 반응: 0.13까지 단 댓글(지문 없는 id)은 이어짐', async () => {
+  const h = await storyHost([]);
+  h.messages.chat1.push(storyMsg('a2', '옛 글', '옛 제목'));
+  const f = h.files.get('user1|chats/chat1.json');
+  f.sns.meta['s:a2:0'] = { likes: 1, liked: true, comments: [{ id: 'k1', from: 'me', text: '내 댓글' }] };
+  const s = await st(h);
+  assert.deepEqual([s.sns[0].likes, s.sns[0].comments[0].text], [1, '내 댓글']);
+});

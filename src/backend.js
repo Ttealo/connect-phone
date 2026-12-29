@@ -5,6 +5,7 @@ import {
   cleanTheme, buildSnsView, parseFeed, parseReactions, buildFeedMessages, buildReactMessages, snsAuthor, cleanPost,
   cleanCfg, updateCrowd, buildProactiveMessages, parseBlock, isMeName, findServer, snsCast,
   cleanBoard, cleanCPost, buildCommView, parseBoard, parseCommReactions, buildBoardMessages, buildCommReactMessages, commAuthor, commName, BOARD_PRESETS,
+  buildStoryReactMessages, parseStoryReactions, isFanName,
   buildNewsView, parseResults, parseNews, parsePage, webPeople, buildSearchMessages, buildPageMessages, buildNewsMessages,
   hasLog, stripLog, addLog, renderLog, logLines, okEmoji, cleanNotif, snsName, fmtHM,
   PROMPTS, PROMPT_INFO, cleanPrompts,
@@ -229,10 +230,10 @@ export function start(api) {
       theme: c.phone.theme,
       cfg: c.phone.cfg,
       crowd: c.phone.sns.crowd.filter((k) => !c.phone.people[`x:${k.name}`] && !findPerson(c.phone, k.name)).reverse(),
-      sns: c.sns.slice(0, 150).map(({ id, from, text, photo, likes, liked, comments, at, src }) => ({ id, from, text, photo, likes, liked, comments: comments.slice(-60), at, src })),
+      sns: c.sns.slice(0, 150).map(({ id, from, text, photo, likes, liked, seeded, comments, at, src }) => ({ id, from, text, photo, likes, liked, seeded: !!seeded, comments: comments.slice(-60), at, src })),
       snsBusy: [...(snsBusy.get(`${user}:${c.chat.id}`) || [])],
       boards: c.phone.comm.boards.map(({ crowd, ...b }) => ({ ...b, crowd: crowd.slice().reverse() })),
-      comm: c.comm.slice(0, 400).map(({ id, board, from, shown, title, text, up, upped, views, comments, at, src }) => ({ id, board, from, shown, title, text, up, upped, views, comments: comments.slice(-100), at, src })),
+      comm: c.comm.slice(0, 400).map(({ id, board, from, shown, title, text, up, upped, seeded, views, comments, at, src }) => ({ id, board, from, shown, title, text, up, upped, seeded: !!seeded, views, comments: comments.slice(-100), at, src })),
       notifs: c.phone.notifs.slice(-40).reverse(),
       flow: { lines: c.phone.flow.lines, at: c.phone.flow.at, pending: flowPending(c.phone, c.sns, c.comm, c.news).count },
       world: c.phone.world,
@@ -431,7 +432,7 @@ export function start(api) {
     const r = parseReactions(text);
     await serial(user, async () => {
       const cc = await ctxOf(chatId, user);
-      const target = postId.startsWith('s:') ? (cc.phone.sns.meta[postId] ||= { likes: post.likes, liked: post.liked, comments: [] }) : cc.phone.sns.posts.find((x) => x.id === postId);
+      const target = postId.startsWith('s:') ? snsTarget(cc, postId) : cc.phone.sns.posts.find((x) => x.id === postId);
       if (!target) return;
       if (kind === 'post' && r.likes != null) target.likes = Math.max(target.likes || 0, r.likes) + (target.liked ? 1 : 0);
       const got = [];
@@ -459,7 +460,7 @@ export function start(api) {
     if (String(postId).startsWith('s:')) {
       const v = c.comm.find((x) => x.id === postId);
       if (!v) return null;
-      return (c.phone.comm.meta[postId] ||= { up: v.up, upped: v.upped, views: v.views, comments: [...v.comments] });
+      return (c.phone.comm.meta[postId] ||= { up: v.up, upped: v.upped, seeded: v.seeded, views: v.views, comments: [...v.comments] });
     }
     return c.phone.comm.posts.find((x) => x.id === postId) || null;
   };
@@ -553,6 +554,57 @@ export function start(api) {
       await savePhone(cc.phone, user);
     });
   });
+
+  // ── 본편에서 온 글의 반응(0.14.0) ── 한 응답의 새 글을 묶어 모델 1회. postId를 주면 그 글만(「반응 불러오기」)
+  const storyPosts = (c, msgId, postId = '') => [
+    ...c.sns.map((p) => ({ app: 'sns', p })), ...c.comm.map((p) => ({ app: 'comm', p })),
+  ].filter(({ p }) => p.src === 'story' && !p.seeded && p.msgId === msgId && (!postId || p.id === postId)).slice(0, 8);
+  const storyReact = async (chatId, user, msgId, postId = '') => {
+    const first = await ctxOf(chatId, user);
+    if (!first.phone || (!postId && !first.phone.cfg.storyReact) || !storyPosts(first, msgId, postId).length) return;
+    return snsJob(chatId, user, `r:${msgId}`, async () => {
+      const settings = await loadSettings(user);
+      const c = await ctxOf(chatId, user);
+      const posts = storyPosts(c, msgId, postId);
+      if (!posts.length) return;
+      const i = c.msgs.findIndex((m) => m.id === msgId);
+      const ids = [...new Set([...posts.map(({ p }) => p.from), ...Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id)])].filter((x) => c.view.people[x] && !c.view.people[x].auto);
+      const cards = await cardsFor(c, ids, user);
+      const text = await callLLM(user, buildStoryReactMessages({
+        prompts: settings.prompts, view: c.view, phone: c.phone, cards, posts, clock: c.clock, personaName: c.personaName,
+        recentStory: storyContext(c.phone, recentStoryText(c.msgs.slice(0, Math.max(0, i)), c.personaName, 2)),
+        scene: stripBlocks(c.msgs[i]?.content || '').trim().slice(0, 12000),
+      }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: posts.some((x) => x.app === 'comm') ? 'comm' : 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+      const got = parseStoryReactions(text);
+      if (!Object.keys(got).length) { log('info', `본편 글 반응 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('반응을 읽지 못했습니다. 글의 「반응 불러오기」를 눌러 주세요.'); }
+      await serial(user, async () => {
+        const cc = await ctxOf(chatId, user);
+        const phone = cc.phone;
+        const now = cc.clock.min;
+        posts.forEach(({ app, p }, n) => {
+          const r = got[n + 1];
+          const live = (app === 'sns' ? cc.sns : cc.comm).find((x) => x.id === p.id); // 그사이 다시 뽑거나 지웠으면 없다
+          if (!r || !live || live.seeded) return;
+          const b = app === 'comm' ? phone.comm.boards.find((x) => x.id === p.board) : null;
+          const t = app === 'sns' ? snsTarget(cc, p.id) : commTarget(cc, p.id);
+          const add = r.comments.map((k) => {
+            let from = app === 'sns' ? snsAuthor(cc.view, phone, k.name, cc.personaName) : commWho(cc, b, k.name);
+            if (isFanName(cc.view, from, k.name)) from = b?.anon ? 'crowd' : `x:${str(k.name, 40)}`;
+            if (!from || from === 'me' || phone.cfg.hidden.includes(k.name)) return null;
+            if (app === 'sns' && !phone.cfg.crowd && from.startsWith('x:') && !phone.people[from]) return null;
+            return { id: rid('k'), from, ...(app === 'comm' ? { shown: commName(b, cc.view, phone, from, k.shown) } : {}), text: k.text, at: now };
+          }).filter(Boolean);
+          t.seeded = true;
+          // 본편에 적힌 댓글이 앞, 내가 먼저 단 댓글은 그대로 뒤에
+          t.comments = [...add, ...t.comments];
+          if (app === 'sns') t.likes = Math.max(t.likes || 0, (r.up ?? add.length) + (t.liked ? 1 : 0));
+          else { t.up = Math.max(t.up || 0, (r.up ?? add.length) + (t.upped ? 1 : 0)); t.views = Math.max(t.views || 0, t.up * 9 + t.comments.length * 5 + 20); }
+          if (p.from === 'me' && add.length) notify(phone, { kind: app, icon: app === 'sns' ? '📸' : '🗂', title: app === 'sns' ? '내 SNS 글' : `${b.name} · 내 글`, text: `댓글 ${add.length}개 · ${cut(add[0].text, 60)}`, go: app === 'sns' ? { screen: 'sns', view: 'post', id: p.id } : { screen: 'board', view: 'post', board: b.id, id: p.id }, at: now });
+        });
+        await savePhone(phone, user);
+      });
+    }, '본편 글 반응');
+  };
 
   // ── 웹: 검색·페이지·뉴스 (모델 1회씩) ──
   const webCards = (c, text, user) => cardsFor(c, webPeople(c.view, text).filter((id) => c.phone.people[id]?.characterId || c.phone.people[id]?.note), user);
@@ -846,7 +898,7 @@ export function start(api) {
     if (String(postId).startsWith('s:')) {
       const v = c.sns.find((x) => x.id === postId);
       if (!v) return null;
-      return (c.phone.sns.meta[postId] ||= { likes: v.likes, liked: v.liked, comments: [...v.comments] });
+      return (c.phone.sns.meta[postId] ||= { likes: v.likes, liked: v.liked, seeded: v.seeded, comments: [...v.comments] });
     }
     return c.phone.sns.posts.find((x) => x.id === postId) || null;
   };
@@ -1309,6 +1361,14 @@ export function start(api) {
         return publicState(await ctxOf(chatId, user), user);
       });
     },
+    // 본편 글 하나의 반응 불러오기(모델 1회, 뒤에서 — 화면 요청은 30초에 끊긴다)
+    async storyReact({ chatId, postId }, user) {
+      const c = await ctxOf(chatId, user);
+      const p = [...c.sns, ...c.comm].find((x) => x.id === postId && x.src === 'story');
+      if (!p) throw new Error('글을 찾지 못했습니다.');
+      if (!p.seeded) storyReact(chatId, user, p.msgId, p.id).catch((e) => log('warn', `본편 글 반응 실패 — ${e?.message || e}`));
+      return { started: true };
+    },
     async commRefresh({ chatId, boardId }, user) {
       commRefresh(chatId, user, boardId);
       return { started: true };
@@ -1578,7 +1638,7 @@ export function start(api) {
         if (userId && chatId) push(userId, chatId);
         // 본편 응답이 끝났을 때만(오류·대리 입력 제외). 우리 생성(quiet·raw)은 chatId가 없어 여기 오지 않는다.
         if (ev === 'GENERATION_ENDED' && userId && validChat(chatId) && payload?.messageId && !payload?.error && !['impersonate', 'quiet'].includes(payload?.generationType)) {
-          api.userStorage.exists(phonePath(chatId), userId).then((has) => { if (has) return autoTick(chatId, userId); }).catch((e) => log('warn', `자동 처리 실패 — ${e?.message || e}`));
+          api.userStorage.exists(phonePath(chatId), userId).then((has) => { if (has) return Promise.all([autoTick(chatId, userId), storyReact(chatId, userId, payload.messageId)]); }).catch((e) => log('warn', `자동 처리 실패 — ${e?.message || e}`));
         }
       }));
     } catch {}

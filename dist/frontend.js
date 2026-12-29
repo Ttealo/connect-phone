@@ -391,6 +391,7 @@ export function cleanCfg(c = {}) {
     crowd: clampInt(r.crowd, 0, 3, 2),          // 군중(모르는 계정) 양: 0 없음 ~ 3 많이
     snsAuto: r.snsAuto !== false,               // 이야기 시간이 흐르면 피드 자동 갱신
     snsEvery: clampInt(r.snsEvery, 1, 24, 3),   // 이야기 시간 몇 시간마다
+    storyReact: r.storyReact !== false,         // 본편에서 새 글이 오면 반응 달기(그 응답마다 모델 1회)
     commEvery: clampInt(r.commEvery, 1, 24, 3), // 커뮤니티 게시판 자동 갱신(이야기 시간 몇 시간마다, 게시판마다 auto)
     webWorld: str(r.webWorld, 600),             // 웹(검색·뉴스)의 세계. 비면 SNS 세계, 그것도 비면 본편과 같은 세계
     newsAuto: r.newsAuto !== false,             // 이야기 시간이 흐르면 뉴스 자동 갱신(처음 한 번 불러온 뒤부터)
@@ -437,10 +438,14 @@ export function cleanTheme(t = {}) {
     custom: { w1: HEX.test(r.custom?.w1 || '') ? r.custom.w1 : '#7a7ea6', w2: HEX.test(r.custom?.w2 || '') ? r.custom.w2 : '#6c6a9c', acc: HEX.test(r.custom?.acc || '') ? r.custom.acc : '#5865f2' },
   };
 }
+// 본편에서 온 글의 id: s:응답id:줄:글지문. 응답을 다시 뽑거나 고쳐 다른 글이 되면 지문이 달라져 예전 반응이 붙지 않는다.
+// 0.13까지의 기록은 지문 없는 id(s:응답id:줄)라, 새 id에 없을 때만 그쪽을 읽는다.
+export const postSig = (...xs) => { let h = 5381; for (const ch of xs.join('\n')) h = (Math.imul(h, 33) ^ ch.codePointAt(0)) >>> 0; return h.toString(36); };
+const storyIds = (x, ...parts) => { const oldId = `s:${x.msgId}:${x.line}`; return { id: `${oldId}:${postSig(...parts)}`, oldId }; };
 // ── SNS ──
 const cleanComment = (c) => (c && typeof c.text === 'string' && c.text.trim() ? { id: str(c.id, 40) || rid('k'), from: str(c.from, 80) || 'me', text: str(c.text, 1000).trim(), at: Number.isFinite(c.at) ? c.at : null } : null);
 const cleanMeta = (m = {}) => ({
-  likes: clampInt(m.likes, 0, 9999999, 0), liked: !!m.liked,
+  likes: clampInt(m.likes, 0, 9999999, 0), liked: !!m.liked, ...(m.seeded ? { seeded: true } : {}),
   comments: (Array.isArray(m.comments) ? m.comments : []).map(cleanComment).filter(Boolean).slice(-200),
 });
 export function cleanPost(p) {
@@ -475,7 +480,7 @@ export const BOARD_PRESETS = {
   adult: { name: '성인 게시판', anon: true, adult: true, topic: '19+ 익명 게시판. 연애·성·술·밤 이야기. 등장하는 사람은 모두 성인.' },
 };
 const cleanCComment = (c) => (c && typeof c.text === 'string' && c.text.trim() ? { id: str(c.id, 40) || rid('k'), from: str(c.from, 80) || 'crowd', shown: str(c.shown, 30), text: str(c.text, 1500).trim(), at: Number.isFinite(c.at) ? c.at : null } : null);
-const cleanCMeta = (m = {}) => ({ up: clampInt(m.up, 0, 9999999, 0), upped: !!m.upped, views: clampInt(m.views, 0, 99999999, 0), comments: (Array.isArray(m.comments) ? m.comments : []).map(cleanCComment).filter(Boolean).slice(-300) });
+const cleanCMeta = (m = {}) => ({ up: clampInt(m.up, 0, 9999999, 0), upped: !!m.upped, ...(m.seeded ? { seeded: true } : {}), views: clampInt(m.views, 0, 99999999, 0), comments: (Array.isArray(m.comments) ? m.comments : []).map(cleanCComment).filter(Boolean).slice(-300) });
 export function cleanBoard(b = {}) {
   const name = str(b.name, 30).trim();
   if (!name) return null;
@@ -629,6 +634,24 @@ Output format — only these lines:
 - Keep each person's voice, personality and relationships as in their card. It's public: secrets told only in DMs don't show up.
 - Never write the owner's comments.
 - Write in Korean.`,
+  storyReact: `You write the public's reactions to posts that just appeared in the story, as shown on {{owner}}'s phone.
+These posts just appeared in the story. Write the public's reaction to each.
+- If the story text gives numbers or comments for a post, use exactly those first.
+- Match the scale the story describes: "반응 폭발" means high counts and 5-8 lively comments; a quiet post gets few or none.
+- Never contradict the story or reveal what only the characters present know.
+- Never write the owner's comments.
+
+People the owner knows (only if they'd show up): {{cast}}
+
+Output format — for every post, only these lines:
+[글 N]      (N = the post's number)
+[추천] number      (likes on SNS, upvotes on a board)
+[댓글] Name (display name): comment      (0-8)
+
+- Like real SNS and community comments: slang, abbreviations, jokes, short replies. No narration. Images as [짤: description].
+- Follow the line under each post: who can be seen there and how names are shown.
+- Personalities and voices as in the cards. Most comments are by the crowd.
+- Write in Korean.`,
   board: `You fill the 「{{board}}」 board of the online community on {{owner}}'s phone. {{kind}}
 {{topic}}
 People the owner knows who might post (by activity): {{cast}}
@@ -771,6 +794,7 @@ export const PROMPT_INFO = {
   proactive: { label: '선톡(먼저 연락)', vars: { owner: '폰 주인', since: '지난번 살핀 뒤 흐른 이야기 시간' } },
   feed: { label: 'SNS 새 글', vars: { owner: '폰 주인', snsWorld: 'SNS 분위기 줄(설정에 있을 때)', cast: '올릴 수 있는 사람(활동량별)', crowd: '군중 줄', count: '새 글 수(예: 2-5)' } },
   snsReact: { label: 'SNS 반응(내 글·댓글)', vars: { owner: '폰 주인', task: '할 일(내 글 반응 / 내 댓글에 답)', likesLine: '좋아요 줄(내 글일 때)' } },
+  storyReact: { label: '본편 글 반응(SNS·커뮤니티)', vars: { owner: '폰 주인', cast: '아는 사람' } },
   board: { label: '커뮤니티 새 글', vars: { owner: '폰 주인', board: '게시판 이름', kind: '익명/닉네임·19+', topic: '주제 줄', cast: '아는 사람', crowd: '자주 보이는 닉네임 줄', crowdAuthor: '군중 작성자 표기', anonRule: '익명/닉네임 규칙 줄', adultRule: '19+ 규칙 줄' } },
   commReact: { label: '커뮤니티 반응(내 글·댓글)', vars: { owner: '폰 주인', board: '게시판 이름', kind: '익명/닉네임·19+', task: '할 일', cast: '아는 사람', upLine: '추천 줄(내 글일 때)', anonRule: '익명/닉네임 규칙 줄', adultRule: '19+ 규칙 줄' } },
   search: { label: '웹 검색 결과', vars: { owner: '폰 주인', q: '검색어', world: '세계(웹 설정)' } },
@@ -804,7 +828,7 @@ export const cleanPrompts = (x) => {
 export const KINDS = {
   msg: { label: '메신저', keys: ['reply', 'proactive'], voice: true },
   sns: { label: 'SNS', keys: ['feed', 'snsReact'], voice: true },
-  comm: { label: '커뮤니티', keys: ['board', 'commReact'], voice: true },
+  comm: { label: '커뮤니티', keys: ['board', 'commReact', 'storyReact'], voice: true },
   web: { label: '웹', keys: ['search', 'page', 'news'], voice: false },
   memo: { label: '정리', keys: ['organize', 'flow', 'story', 'world', 'pack'], voice: false },
 };
@@ -1075,10 +1099,10 @@ export function flowPending(phone, sns = [], comm = [], news = []) {
     for (const p of list.slice(0, 40)) {
       const k = `${prefix}${p.id}`;
       const n = p.comments.length;
-      const seen = cov[k];
+      const seen = cov[k] ?? (p.oldId ? cov[`${prefix}${p.oldId}`] : undefined);
       out.cov[k] = n;
       if (seen == null && p.src === 'story' && !n) continue; // 본편에서 온 글 자체는 본편이 이미 안다
-      if (seen == null || n > seen) { out[bucket].push({ p, from: seen == null ? (p.src === 'story' ? 0 : -1) : seen }); out.count += seen == null && p.src !== 'story' ? 1 + n : n - (seen || 0); }
+      if (seen == null || n > seen) { out[bucket].push({ p, from: seen == null ? (p.src === 'story' ? 0 : -1) : seen }); out.count += seen == null && p.src !== 'story' ? 1 + n : seen == null && p.seeded ? 1 : n - (seen || 0); } // 본편 글에 저절로 달린 반응은 묶어서 하나로 셈
     }
   };
   scan(sns, 's:', 'sns');
@@ -1347,8 +1371,8 @@ export function buildSnsView(phone, fold, view, personaName = '') {
   for (const s of fold.sns || []) {
     const from = snsAuthor(view, phone, s.from, personaName);
     if (!from) continue;
-    const id = `s:${s.msgId}:${s.line}`;
-    out.push({ id, from, text: s.text, photo: s.photo, ...cleanMeta(phone.sns.meta[id] || {}), at: s.at, src: 'story', pos: s.idx * 1000 + s.line });
+    const { id, oldId } = storyIds(s, s.from, s.text, s.photo);
+    out.push({ id, oldId, msgId: s.msgId, from, text: s.text, photo: s.photo, ...cleanMeta(phone.sns.meta[id] || phone.sns.meta[oldId] || {}), at: s.at, src: 'story', pos: s.idx * 1000 + s.line });
   }
   for (const p of phone.sns.posts) out.push({ ...p, src: 'phone', pos: idxOf(p.after, p.afterIdx) * 1000 + 500 + p.seq / 1e6 });
   // 시각이 있으면 시각, 없으면 놓인 자리로
@@ -1464,8 +1488,8 @@ export function buildCommView(phone, fold, view, personaName = '') {
     const b = findBoard(phone, c.board);
     if (!b) continue;
     const from = commAuthor(view, phone, c.from, personaName);
-    const id = `s:${c.msgId}:${c.line}`;
-    out.push({ id, board: b.id, from, shown: c.shown || commShown(b, view, phone, from, ''), title: c.title, text: c.text, ...cleanCMeta(phone.comm.meta[id] || {}), at: c.at, src: 'story', pos: c.idx * 1000 + c.line });
+    const { id, oldId } = storyIds(c, c.board, c.from, c.title, c.text);
+    out.push({ id, oldId, msgId: c.msgId, board: b.id, from, shown: c.shown || commShown(b, view, phone, from, ''), title: c.title, text: c.text, ...cleanCMeta(phone.comm.meta[id] || phone.comm.meta[oldId] || {}), at: c.at, src: 'story', pos: c.idx * 1000 + c.line });
   }
   const anonFix = (b, x) => (b?.anon && ANON_WORDS.includes(x.shown) ? { ...x, shown: '익명' } : x);
   for (const q of phone.comm.posts) { const b = phone.comm.boards.find((x) => x.id === q.board); out.push({ ...anonFix(b, q), comments: q.comments.map((k) => anonFix(b, k)), src: 'phone', pos: idxOf(q.after, q.afterIdx) * 1000 + 500 + q.seq / 1e6 }); }
@@ -1566,6 +1590,49 @@ export function buildCommReactMessages({ view, phone, board, cards, recentStory,
     post.comments.length ? `[Comments so far]\n${post.comments.slice(-15).map((k) => `${k.shown || commShown(board, view, phone, k.from, '')}${board.anon && k.from !== 'crowd' ? `[실제: ${k.from === 'me' ? me : snsName(view, phone, k.from)}]` : ''}: ${k.text}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only in the format.` }];
+}
+
+// 본편에서 온 글들의 반응(0.14.0): 한 응답의 글을 번호로 묶어 모델 1회. posts = [{ app: 'sns' | 'comm', p }]
+export function buildStoryReactMessages({ view, phone, cards, recentStory, scene, clock, personaName, posts, prompts }) {
+  const cast = Object.values(view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0);
+  const sys = fillPrompt('storyReact', { owner: ownerOf(phone, personaName), cast: cast.map((p) => `${p.name}${p.tier === 'npc' ? ' (supporting)' : ''}`).join(', ') || '(none)' }, prompts);
+  const list = posts.map(({ app, p }, i) => {
+    const mine = p.comments.length ? `\n(comments already there) ${p.comments.slice(-8).map((k) => `${app === 'sns' ? snsName(view, phone, k.from) : k.shown || '?'}: ${cut(k.text, 100)}`).join(' / ')}` : '';
+    if (app === 'sns') {
+      const off = cast.filter((x) => x.sns === false).map((x) => x.name);
+      return `[글 ${i + 1}] SNS — ${snsName(view, phone, p.from)}: ${p.text}${p.photo ? ` [사진: ${p.photo}]` : ''}\n(public SNS; no display name needed.${phone.cfg.crowd ? ' Strangers use account names.' : ' No strangers: only people the owner knows comment.'}${off.length ? ` Not on SNS: ${off.join(', ')}.` : ''})${mine}`;
+    }
+    const b = phone.comm.boards.find((x) => x.id === p.board);
+    const r = commRuleVars(b);
+    return `[글 ${i + 1}] 「${b.name}」 — ${commPostLine(b, view, phone, p, { comments: 0 })}${p.text.length > 220 ? `\n${cut(p.text, 1500)}` : ''}\n(${[r.kind, b.topic ? `Topic and mood: ${b.topic}` : '', r.anonRule.replace(/^- /, ''), r.adultRule.replace(/^- /, '')].filter(Boolean).join(' ')})${mine}`;
+  });
+  const ctx = [
+    nowLine(clock), cardsBlock(cards), storyBlock(recentStory),
+    scene ? `[The response these posts came from — check it for numbers and comments]\n${scene}` : '',
+    `[Posts]\n${list.join('\n\n')}`,
+  ].filter(Boolean).join('\n\n');
+  return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only in the format, for all ${posts.length} posts.` }];
+}
+// 댓글 이름이 인물 이름으로 시작하는 딴 계정인지(「콜백지킴이」 ≠ 콜백). 이름 찾기는 앞부분만 같아도 그 인물로 보므로 여기서 거른다.
+export function isFanName(view, id, name) {
+  const p = view.people[id];
+  const n = norm(String(name || '').replace(/^[@*]+|\*+$/g, ''));
+  return !!p && ![p.name, p.nick, p.handle, ...(p.aliases || [])].some((x) => x && norm(x).startsWith(n));
+}
+// 모델 출력 → { 번호: { up, comments } }
+export function parseStoryReactions(text) {
+  const out = {};
+  let cur = null;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim().replace(/^\[\s*좋아요/, '[추천');
+    const head = line.match(/^\[\s*글\s*(\d{1,2})\s*\]/);
+    if (head) { cur = out[Number(head[1])] ||= { up: null, comments: [] }; continue; }
+    const m = cur && line.match(CTAG);
+    if (!m) continue;
+    if (m[1] === '추천') { const n = String(m[4] || m[2] || '').replace(/[^\d]/g, ''); if (n) cur.up = clampInt(n, 0, 9999999, 0); }
+    else if (m[1] === '댓글' && cur.comments.length < 8) { const w = m[4].match(WHO); if (w && w[3].trim()) cur.comments.push({ name: w[1].trim(), shown: (w[2] || '').trim(), text: w[3].trim().slice(0, 800) }); }
+  }
+  return out;
 }
 
 // ── 웹(이야기 세계의 인터넷) ──
@@ -2760,6 +2827,11 @@ export function setup(ctx) {
     return `${Number(f.slice(5, 7))}월 ${Number(f.slice(8, 10))}일`;
   };
   const snsBusy = (k) => (S.d?.snsBusy || []).includes(k);
+  // 본편에서 온 글: 반응이 아직 없으면 버튼, 쓰는 중이면 그 표시
+  const reactBusy = (p) => p.src === 'story' && snsBusy(`r:${p.id.split(':')[1]}`);
+  const reactBtn = (p) => (p.src !== 'story' || p.seeded ? null
+    : reactBusy(p) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' })
+      : el('button', { class: 'cp-link', type: 'button', text: '반응 불러오기', title: '이 글의 추천·댓글 쓰기(모델 1회)', onclick: () => ask('storyReact', { chatId: S.chatId, postId: p.id }).then(refreshSoon, (e) => { S.error = e.message; render(); }) }));
   const snsGo = (view, id = '') => go('sns', { sns: { view, id } });
   const snsIcon = {
     heart: (on) => `<svg viewBox="0 0 24 24" width="18" height="18" ${on ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2"'}><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.6 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>`,
@@ -2783,7 +2855,7 @@ export function setup(ctx) {
       el('div', { class: 'cp-acts' }, [
         el('button', { class: p.liked ? 'cp-liked' : '', type: 'button', title: '좋아요', onclick: like }, [el('span', { html: snsIcon.heart(p.liked) }), String(p.likes || 0)]),
         el('button', { type: 'button', title: '댓글', onclick: () => { if (!full) snsGo('post', p.id); } }, [el('span', { html: snsIcon.cmt }), String(p.comments.length)]),
-        snsBusy(p.id) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' }) : null,
+        snsBusy(p.id) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' }) : reactBtn(p),
       ]),
       !full && p.comments.length ? el('button', { type: 'button', class: 'cp-mut', style: 'text-align:left', onclick: () => snsGo('post', p.id) }, [
         `${snsWho(p.comments[p.comments.length - 1].from).name}: ${p.comments[p.comments.length - 1].text.slice(0, 60)}`,
@@ -2833,6 +2905,9 @@ export function setup(ctx) {
           chips([[false, '끄기'], [true, '켜기']], cfg.snsAuto, 'snsAuto'),
           cfg.snsAuto ? chips([[1, '1시간마다'], [3, '3시간마다'], [6, '6시간마다'], [12, '12시간마다']], cfg.snsEvery, 'snsEvery') : null,
           el('div', { class: 'cp-mut', text: '본편 응답이 끝나거나 시간을 굴렸을 때, 지난 갱신 뒤 이야기 시간이 이만큼 흘렀으면 새 글을 불러와요(모델 1회).' }),
+          el('b', { text: '본편 글에 반응 달기 (SNS·커뮤니티)' }),
+          chips([[false, '끄기'], [true, '켜기']], cfg.storyReact, 'storyReact'),
+          el('div', { class: 'cp-mut', text: '본편 응답에서 새 글이 오면 추천·댓글을 이어서 써요(글이 여럿이어도 응답마다 모델 1회). 꺼도 글마다 「반응 불러오기」는 쓸 수 있어요.' }),
           el('b', { text: '군중(이름 모를 계정)' }),
           chips([[0, '없음'], [1, '조금'], [2, '보통'], [3, '많이']], cfg.crowd, 'crowd'),
           el('div', { class: 'cp-mut', text: '군중은 저절로 생겼다가, 한동안(갱신 6번) 안 보이면 사라져요. 마음에 들면 조연으로 올리세요.' }),
@@ -2967,7 +3042,7 @@ export function setup(ctx) {
             q.text ? el('div', { class: 'cp-ptext', text: q.text }) : null,
             el('button', { class: `cp-upbtn${q.upped ? ' cp-on' : ''}`, type: 'button', text: `추천 ${q.up || 0}`, onclick: () => act(() => ask('commUp', { chatId: S.chatId, postId: q.id })) }),
           ]),
-          el('div', { class: 'cp-mut', text: `댓글 ${q.comments.length}` }),
+          el('div', { class: 'cp-mut' }, [`댓글 ${q.comments.length} `, reactBtn(q)]),
           ...q.comments.map((k) => el('div', { class: `cp-ccm${k.from === 'me' ? ' mine' : ''}` }, [
             el('div', { class: 'cp-qm' }, [el('b', { style: 'color:#1d2140' }, who(k.from, k.shown)), el('span', { text: ago(k.at) }), k.from === 'me' ? el('button', { class: 'cp-link', type: 'button', text: '삭제', onclick: () => act(() => ask('commDelete', { chatId: S.chatId, postId: q.id, commentId: k.id })) }) : null]),
             el('div', { class: 'cp-ln', text: k.text }),

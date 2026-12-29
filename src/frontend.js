@@ -887,6 +887,11 @@ export function setup(ctx) {
     return `${Number(f.slice(5, 7))}월 ${Number(f.slice(8, 10))}일`;
   };
   const snsBusy = (k) => (S.d?.snsBusy || []).includes(k);
+  // 본편에서 온 글: 반응이 아직 없으면 버튼, 쓰는 중이면 그 표시
+  const reactBusy = (p) => p.src === 'story' && snsBusy(`r:${p.id.split(':')[1]}`);
+  const reactBtn = (p) => (p.src !== 'story' || p.seeded ? null
+    : reactBusy(p) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' })
+      : el('button', { class: 'cp-link', type: 'button', text: '반응 불러오기', title: '이 글의 추천·댓글 쓰기(모델 1회)', onclick: () => ask('storyReact', { chatId: S.chatId, postId: p.id }).then(refreshSoon, (e) => { S.error = e.message; render(); }) }));
   const snsGo = (view, id = '') => go('sns', { sns: { view, id } });
   const snsIcon = {
     heart: (on) => `<svg viewBox="0 0 24 24" width="18" height="18" ${on ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2"'}><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.6 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>`,
@@ -910,7 +915,7 @@ export function setup(ctx) {
       el('div', { class: 'cp-acts' }, [
         el('button', { class: p.liked ? 'cp-liked' : '', type: 'button', title: '좋아요', onclick: like }, [el('span', { html: snsIcon.heart(p.liked) }), String(p.likes || 0)]),
         el('button', { type: 'button', title: '댓글', onclick: () => { if (!full) snsGo('post', p.id); } }, [el('span', { html: snsIcon.cmt }), String(p.comments.length)]),
-        snsBusy(p.id) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' }) : null,
+        snsBusy(p.id) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' }) : reactBtn(p),
       ]),
       !full && p.comments.length ? el('button', { type: 'button', class: 'cp-mut', style: 'text-align:left', onclick: () => snsGo('post', p.id) }, [
         `${snsWho(p.comments[p.comments.length - 1].from).name}: ${p.comments[p.comments.length - 1].text.slice(0, 60)}`,
@@ -960,6 +965,9 @@ export function setup(ctx) {
           chips([[false, '끄기'], [true, '켜기']], cfg.snsAuto, 'snsAuto'),
           cfg.snsAuto ? chips([[1, '1시간마다'], [3, '3시간마다'], [6, '6시간마다'], [12, '12시간마다']], cfg.snsEvery, 'snsEvery') : null,
           el('div', { class: 'cp-mut', text: '본편 응답이 끝나거나 시간을 굴렸을 때, 지난 갱신 뒤 이야기 시간이 이만큼 흘렀으면 새 글을 불러와요(모델 1회).' }),
+          el('b', { text: '본편 글에 반응 달기 (SNS·커뮤니티)' }),
+          chips([[false, '끄기'], [true, '켜기']], cfg.storyReact, 'storyReact'),
+          el('div', { class: 'cp-mut', text: '본편 응답에서 새 글이 오면 추천·댓글을 이어서 써요(글이 여럿이어도 응답마다 모델 1회). 꺼도 글마다 「반응 불러오기」는 쓸 수 있어요.' }),
           el('b', { text: '군중(이름 모를 계정)' }),
           chips([[0, '없음'], [1, '조금'], [2, '보통'], [3, '많이']], cfg.crowd, 'crowd'),
           el('div', { class: 'cp-mut', text: '군중은 저절로 생겼다가, 한동안(갱신 6번) 안 보이면 사라져요. 마음에 들면 조연으로 올리세요.' }),
@@ -1094,7 +1102,7 @@ export function setup(ctx) {
             q.text ? el('div', { class: 'cp-ptext', text: q.text }) : null,
             el('button', { class: `cp-upbtn${q.upped ? ' cp-on' : ''}`, type: 'button', text: `추천 ${q.up || 0}`, onclick: () => act(() => ask('commUp', { chatId: S.chatId, postId: q.id })) }),
           ]),
-          el('div', { class: 'cp-mut', text: `댓글 ${q.comments.length}` }),
+          el('div', { class: 'cp-mut' }, [`댓글 ${q.comments.length} `, reactBtn(q)]),
           ...q.comments.map((k) => el('div', { class: `cp-ccm${k.from === 'me' ? ' mine' : ''}` }, [
             el('div', { class: 'cp-qm' }, [el('b', { style: 'color:#1d2140' }, who(k.from, k.shown)), el('span', { text: ago(k.at) }), k.from === 'me' ? el('button', { class: 'cp-link', type: 'button', text: '삭제', onclick: () => act(() => ask('commDelete', { chatId: S.chatId, postId: q.id, commentId: k.id })) }) : null]),
             el('div', { class: 'cp-ln', text: k.text }),

@@ -302,7 +302,7 @@ ok(!asked.includes('recap'), '폰 켜기: 정리 요청 없음');
 // 서랍: 지침 고쳐 쓰기·되돌리기
 await wait(60);
 const dsel = () => [...tabRoot.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'reply'));
-ok(dsel() && dsel().options.length === 16 && /You play the people inside a phone messenger/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 지침 목록·영문 기본값');
+ok(dsel() && dsel().options.length === 17 && /You play the people inside a phone messenger/.test([...tabRoot.querySelectorAll('textarea')].at(-1).value), '서랍: 지침 목록·영문 기본값');
 const dsel2 = dsel(); for (const o of dsel2.options) { if (o.selected) o.removeAttribute('selected'); if (o.value === 'flow') o.setAttribute('selected', ''); } dsel2.dispatchEvent(new window.Event('change'));
 await wait(30);
 let pta = [...tabRoot.querySelectorAll('textarea')].at(-1);
