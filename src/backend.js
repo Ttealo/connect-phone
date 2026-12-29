@@ -515,7 +515,21 @@ export function start(api) {
       await savePhone(phone, user);
       if (added.length) chatLog(chatId, user, 'comm', `${b.name} 새 글 ${added.length}개: ${titles}`, now);
     });
+    return true;
   });
+  // 모든 게시판을 차례로 하나씩(게시판마다 모델 1회). 하나가 실패해도 이어 가고, 연달아 3번 실패하면 멈춘다
+  const commRefreshAll = (chatId, user) => snsJob(chatId, user, 'commAll', async () => {
+    const c = await ctxOf(chatId, user);
+    const ids = (c.phone?.comm.boards || []).map((b) => b.id);
+    const set = snsBusy.get(`${user}:${chatId}`);
+    let bad = 0;
+    for (const [i, id] of ids.entries()) {
+      const mark = `ca:${i + 1}/${ids.length}`;
+      set.add(mark);
+      try { bad = (await commRefresh(chatId, user, id)) ? 0 : bad + 1; } finally { set.delete(mark); }
+      if (bad >= 3) throw new Error('연달아 실패해서 멈췄어요. 잠시 뒤에 다시 눌러 주세요.');
+    }
+  }, '커뮤니티 전체 갱신');
   const commReact = (chatId, user, postId, kind) => snsJob(chatId, user, postId, async () => {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
@@ -1403,6 +1417,10 @@ export function start(api) {
     },
     async commRefresh({ chatId, boardId }, user) {
       commRefresh(chatId, user, boardId);
+      return { started: true };
+    },
+    async commRefreshAll({ chatId }, user) {
+      commRefreshAll(chatId, user);
       return { started: true };
     },
     async commPost({ chatId, boardId, title, text }, user) {

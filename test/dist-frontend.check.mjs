@@ -200,6 +200,7 @@ ok(/아직 글이 없어요/.test(text()) && /익명/.test(root().querySelector(
 click('.cp-homebar button', '홈'); await wait(20);
 click('.cp-app', '커뮤니티'); await wait(30);
 if (!root().querySelector('.cp-brd')) { click('.cp-sh button', '뒤로'); await wait(20); }
+ok([...root().querySelectorAll('.cp-sh button')].some((b) => b.getAttribute('title') === '전체 새 글 불러오기'), '커뮤니티: 전체 갱신 버튼');
 click('.cp-sh button', '자동 갱신 설정'); await wait(30);
 ok(/한꺼번에/.test(text()) && /게시판마다/.test(text()) && root().querySelectorAll('.cp-asel').length === 1, '커뮤니티: 자동 갱신 한 화면');
 click('.cp-btn', '모두 끄기'); await wait(80);

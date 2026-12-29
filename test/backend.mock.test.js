@@ -375,6 +375,28 @@ test('커뮤니티: 자동 갱신 한꺼번에·게시판마다', async () => {
   await assert.rejects(async () => { const r = await h.ask('saveBoardAuto', { chatId: 'chat1', boardId: '없음', auto: true }); if (r?.ok === false) throw new Error(r.error); });
 });
 
+test('커뮤니티: 전체 수동 갱신 — 차례로 한 번씩, 하나가 실패해도 이어 감, 연달아 3번이면 멈춤', async () => {
+  const h = fakeHost();
+  const asked = []; let live = 0; let peak = 0; let broken = ['나'];
+  h.api.generate.quiet = async (req) => { const m = /fill the 「(.+?)」 board/.exec(req.messages[0].content); if (!m) return { content: '' }; asked.push(m[1]); live += 1; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 5)); live -= 1; return { content: broken.includes(m[1]) ? '형식이 아님' : '[글 -5] 군중 (익명): 안녕\n하이\n[추천] 1' }; };
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  for (const name of ['가', '나', '다', '라']) await h.ask('saveBoard', { chatId: 'chat1', board: { name, anon: true, auto: false } });
+  const done = async () => { for (let i = 0; i < 300; i++) { const s = await h.ask('state', { chatId: 'chat1' }); if (!s.snsBusy.length) return s; await new Promise((r) => setTimeout(r, 5)); } throw new Error('시간 초과'); };
+  await h.ask('commRefreshAll', { chatId: 'chat1' });
+  await h.ask('commRefreshAll', { chatId: 'chat1' }); // 두 번 눌러도 한 번만
+  await new Promise((r) => setTimeout(r, 10));
+  let s = await done();
+  assert.deepEqual([...new Set(asked)], ['가', '나', '다', '라']);
+  assert.equal(peak, 1);
+  assert.deepEqual(s.boards.map((b) => s.comm.filter((q) => q.board === b.id).length), [1, 0, 1, 1]);
+  broken = ['가', '나', '다', '라']; asked.length = 0;
+  await h.ask('commRefreshAll', { chatId: 'chat1' });
+  await new Promise((r) => setTimeout(r, 10));
+  await done();
+  assert.equal(asked.includes('라'), false);
+});
+
 test('SNS 닉네임: 메신저 이름은 그대로, 모델에 짝을 알려 주고 닉네임으로 써도 그 사람', async () => {
   const h = fakeHost();
   const asked = [];

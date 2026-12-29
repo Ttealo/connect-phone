@@ -3137,9 +3137,16 @@ export function setup(ctx) {
       ]);
     }
     // 게시판 목록
+    const all = (S.d.snsBusy || []).find((k) => k.startsWith('ca:'));
+    const doing = boards.find((x) => snsBusy(`b:${x.id}`));
+    const refreshAll = async () => {
+      if (!(await confirmBox(`게시판 ${boards.length}개의 새 글을 모두 불러올까요? 차례로 하나씩, 모델을 ${boards.length}회 써요.`))) return;
+      ask('commRefreshAll', { chatId: S.chatId }).then(refreshSoon, (e) => { S.error = e.message; render(); });
+    };
     return el('div', { class: 'cp-sns' }, [
-      head(appName('board'), [el('button', { class: 'cp-ib', type: 'button', title: '자동 갱신 설정', text: '⚙', onclick: () => cmGo('auto', '') })], false),
+      head(appName('board'), [el('button', { class: 'cp-ib', type: 'button', title: '전체 새 글 불러오기', html: I.redo, disabled: !boards.length || snsBusy('commAll'), onclick: refreshAll }), el('button', { class: 'cp-ib', type: 'button', title: '자동 갱신 설정', text: '⚙', onclick: () => cmGo('auto', '') })], false),
       el('div', { class: 'cp-feed' }, [
+        snsBusy('commAll') ? el('div', { class: 'cp-sbusy', text: `전체 새 글 불러오는 중… ${all ? all.slice(3) : ''}${doing ? ` · ${doing.name}` : ''}` }) : null,
         ...boards.map((x) => {
           const n = commNew(x.id);
           const last = (S.d.comm || []).find((q) => q.board === x.id);
