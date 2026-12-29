@@ -372,6 +372,7 @@ export function cleanPerson(p = {}) {
     // 활동량: 0 안 함 · 1 드물게 · 2 가끔 · 3 자주 (SNS 글·선톡에 쓰임)
     activity: clampInt(p.activity, 0, 3, String(p.id || '').startsWith('c:') ? 3 : 2),
     sns: p.sns !== false,
+    snsNick: str(p.snsNick, 40).trim(), // SNS에서만 쓰는 이름(비면 메신저 닉네임)
     handle: str(p.handle, 32).replace(/[^\w.가-힣-]/g, ''),
     bio: str(p.bio, 300),
     avatar: cleanImg(p.avatar),
@@ -391,8 +392,9 @@ export function cleanCfg(c = {}) {
     crowd: clampInt(r.crowd, 0, 3, 2),          // 군중(모르는 계정) 양: 0 없음 ~ 3 많이
     snsAuto: r.snsAuto !== false,               // 이야기 시간이 흐르면 피드 자동 갱신
     snsEvery: clampInt(r.snsEvery, 1, 24, 3),   // 이야기 시간 몇 시간마다
+    snsReal: r.snsReal !== false,               // SNS 닉네임 옆에 원래 이름 보기(화면에만)
     storyReact: r.storyReact !== false,         // 본편에서 새 글이 오면 반응 달기(그 응답마다 모델 1회)
-    commEvery: clampInt(r.commEvery, 1, 24, 3), // 커뮤니티 게시판 자동 갱신(이야기 시간 몇 시간마다, 게시판마다 auto)
+    commEvery: clampInt(r.commEvery, 1, 24, 3), // 커뮤니티 자동 갱신 공통 주기(이야기 시간 몇 시간마다). 게시판 every가 0이면 이것을 따름
     webWorld: str(r.webWorld, 600),             // 웹(검색·뉴스)의 세계. 비면 SNS 세계, 그것도 비면 본편과 같은 세계
     newsAuto: r.newsAuto !== false,             // 이야기 시간이 흐르면 뉴스 자동 갱신(처음 한 번 불러온 뒤부터)
     newsEvery: clampInt(r.newsEvery, 1, 24, 6), // 뉴스: 이야기 시간 몇 시간마다
@@ -488,11 +490,13 @@ export function cleanBoard(b = {}) {
   for (const [k, v] of Object.entries(b.nicks || {}).slice(-200)) if (typeof v === 'string' && v.trim()) nicks[str(k, 80)] = str(v, 30).trim();
   return {
     id: str(b.id, 40) || rid('b'), name, role: PACK_ROLES.includes(b.role) ? b.role : '', anon: !!b.anon, adult: !!b.adult, topic: str(b.topic, 600), myNick: str(b.myNick, 30).trim(),
-    reveal: !!b.reveal, auto: b.auto !== false, color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : colorOf(name),
+    reveal: !!b.reveal, auto: b.auto !== false, every: clampInt(b.every, 0, 24, 0), color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : colorOf(name),
     nicks, at: Number.isFinite(b.at) ? b.at : null, count: clampInt(b.count, 0, 1e9, 0),
     crowd: (Array.isArray(b.crowd) ? b.crowd : []).filter((k) => k && typeof k.name === 'string' && k.name.trim()).map((k) => ({ name: str(k.name, 30).trim(), last: clampInt(k.last, 0, 1e9, 0), n: clampInt(k.n, 0, 1e9, 1) })).slice(-40),
   };
 }
+// 이 게시판의 갱신 주기(시간): 따로 정한 것이 없으면 공통
+export const boardEvery = (b, cfg) => b.every || cfg.commEvery;
 export function cleanCPost(p) {
   if (!p || typeof p.title !== 'string') return null;
   const title = str(p.title, 120).trim();
@@ -1253,6 +1257,7 @@ export function findPerson(phone, name) {
   if (!n) return null;
   const list = Object.values(phone.people);
   return list.find((p) => norm(p.name) === n || norm(p.nick) === n)
+    || list.find((p) => p.snsNick && norm(p.snsNick) === n)
     || list.find((p) => (p.aliases || []).some((a) => norm(a) === n))
     || list.find((p) => n.length >= 2 && (norm(p.name).startsWith(n) || n.startsWith(norm(p.name)) || norm(p.nick).startsWith(n)))
     || null;
@@ -1425,10 +1430,12 @@ export function snsPostLine(view, phone, p, { comments = 3 } = {}) {
   const tail = [`♥${p.likes || 0}`, ...p.comments.slice(-comments).map((c) => `${snsName(view, phone, c.from)} "${cut(c.text, 120)}"`)];
   return `${head} (${tail.join(' / ')})`;
 }
+// 모델에 알려 줄 SNS 계정: 이름(SNS nick: 닉네임 @핸들). 작성자는 이름으로 쓰고, 글 안에서 부를 때 닉네임을 쓰게
+export const snsLabel = (p) => { const n = [p.snsNick && p.snsNick !== p.name ? `SNS nick: ${p.snsNick}` : '', p.handle ? `@${p.handle}` : ''].filter(Boolean).join(' '); return `${p.name}${n ? `(${n})` : ''}`; };
 export function buildFeedMessages({ view, phone, cards, recentStory, clock, personaName, feed, prompts }) {
   const cfg = phone.cfg;
   const cast = snsCast(view);
-  const byAct = [3, 2, 1].map((a) => [ACTIVITY[a], cast.filter((p) => (p.activity ?? 2) === a).map((p) => `${p.name}${p.handle ? `(@${p.handle})` : ''}${p.tier === 'npc' ? ' (supporting)' : ''}`)]).filter(([, l]) => l.length);
+  const byAct = [3, 2, 1].map((a) => [ACTIVITY[a], cast.filter((p) => (p.activity ?? 2) === a).map((p) => `${snsLabel(p)}${p.tier === 'npc' ? ' (supporting)' : ''}`)]).filter(([, l]) => l.length);
   const crowdMax = [0, 1, 2, 3][cfg.crowd];
   const crowdNow = phone.sns.crowd.slice(-12).map((k) => k.name);
   const sys = fillPrompt('feed', {
@@ -1446,7 +1453,7 @@ export function buildFeedMessages({ view, phone, cards, recentStory, clock, pers
 }
 // 반응 요청: kind = 'post'(내 글에 좋아요·댓글) | 'comment'(내 댓글에 답글)
 export function buildReactMessages({ view, phone, cards, recentStory, clock, personaName, post, kind, prompts }) {
-  const known = Object.values(view.people).filter((p) => !p.auto).map((p) => p.name);
+  const known = Object.values(view.people).filter((p) => !p.auto).map(snsLabel);
   const author = snsName(view, phone, post.from);
   const sys = fillPrompt('snsReact', {
     owner: ownerOf(phone, personaName),
@@ -1595,7 +1602,7 @@ export function buildCommReactMessages({ view, phone, board, cards, recentStory,
 // 본편에서 온 글들의 반응(0.14.0): 한 응답의 글을 번호로 묶어 모델 1회. posts = [{ app: 'sns' | 'comm', p }]
 export function buildStoryReactMessages({ view, phone, cards, recentStory, scene, clock, personaName, posts, prompts }) {
   const cast = Object.values(view.people).filter((p) => !p.auto && (p.activity ?? 2) > 0);
-  const sys = fillPrompt('storyReact', { owner: ownerOf(phone, personaName), cast: cast.map((p) => `${p.name}${p.tier === 'npc' ? ' (supporting)' : ''}`).join(', ') || '(none)' }, prompts);
+  const sys = fillPrompt('storyReact', { owner: ownerOf(phone, personaName), cast: cast.map((p) => `${snsLabel(p)}${p.tier === 'npc' ? ' (supporting)' : ''}`).join(', ') || '(none)' }, prompts);
   const list = posts.map(({ app, p }, i) => {
     const mine = p.comments.length ? `\n(comments already there) ${p.comments.slice(-8).map((k) => `${app === 'sns' ? snsName(view, phone, k.from) : k.shown || '?'}: ${cut(k.text, 100)}`).join(' / ')}` : '';
     if (app === 'sns') {
@@ -1617,7 +1624,7 @@ export function buildStoryReactMessages({ view, phone, cards, recentStory, scene
 export function isFanName(view, id, name) {
   const p = view.people[id];
   const n = norm(String(name || '').replace(/^[@*]+|\*+$/g, ''));
-  return !!p && ![p.name, p.nick, p.handle, ...(p.aliases || [])].some((x) => x && norm(x).startsWith(n));
+  return !!p && ![p.name, p.nick, p.snsNick, p.handle, ...(p.aliases || [])].some((x) => x && norm(x).startsWith(n));
 }
 // 모델 출력 → { 번호: { up, comments } }
 export function parseStoryReactions(text) {
@@ -1713,11 +1720,11 @@ export function parsePage(text) {
 export function webPeople(view, text) {
   const t = norm(text);
   if (!t) return [];
-  return Object.values(view.people).filter((p) => !p.auto && [p.name, p.nick, p.handle].some((n) => n && norm(n).length >= 2 && t.includes(norm(n)))).map((p) => p.id);
+  return Object.values(view.people).filter((p) => !p.auto && [p.name, p.nick, p.snsNick, p.handle].some((n) => n && norm(n).length >= 2 && t.includes(norm(n)))).map((p) => p.id);
 }
 const webWorld = (phone) => phone.cfg.webWorld || phone.cfg.snsWorld || "the same world and era as the story (judge from the character cards and recent scenes)";
 const webPublic = (view, phone, sns) => {
-  const ppl = Object.values(view.people).filter((p) => !p.auto).map((p) => `${p.name}${p.sns && p.handle ? ` (SNS @${p.handle})` : ''}${p.bio ? ` — ${cut(p.bio, 60)}` : ''}`);
+  const ppl = Object.values(view.people).filter((p) => !p.auto).map((p) => `${p.sns ? snsLabel(p) : p.name}${p.bio ? ` — ${cut(p.bio, 60)}` : ''}`);
   const posts = (sns || []).filter((p) => p.from !== 'me' && view.people[p.from]).slice(0, 5).map((p) => snsPostLine(view, phone, p, { comments: 0 }));
   return [ppl.length ? `[People around the owner]\n${ppl.join('\n')}` : '', posts.length ? `[Their recent public SNS posts]\n${posts.join('\n')}` : ''].filter(Boolean).join('\n\n');
 };
@@ -2798,7 +2805,7 @@ export function start(api) {
       else if (cfg.snsAuto && now - auto.snsAt >= cfg.snsEvery * 60) { auto.snsAt = now; due.sns = true; changed = true; }
       // 게시판: 자동 켠 것 중 가장 오래된 하나만(한 번에 모델 1회)
       for (const b of c.phone.comm.boards) if (b.auto && (b.at == null || now < b.at)) { b.at = now; changed = true; }
-      const stale = c.phone.comm.boards.filter((b) => b.auto && b.at != null && now - b.at >= cfg.commEvery * 60).sort((a, z) => a.at - z.at)[0];
+      const stale = c.phone.comm.boards.filter((b) => b.auto && b.at != null && now - b.at >= boardEvery(b, cfg) * 60).sort((a, z) => a.at - z.at)[0];
       if (stale) { stale.at = now; due.board = stale.id; changed = true; }
       // 뉴스: 한 번이라도 불러온 뒤부터
       const web = c.phone.web;
@@ -2955,6 +2962,20 @@ export function start(api) {
         c.phone.people[p.id] = p;
         await savePhone(c.phone, user);
         return { ...(await publicState(await ctxOf(chatId, user), user)), personId: p.id };
+      });
+    },
+    // SNS 닉네임·핸들 한꺼번에(활동량 등 다른 것은 그대로)
+    async saveSnsNames({ chatId, names }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        for (const n of Array.isArray(names) ? names : []) {
+          const prev = c.phone.people[n?.id];
+          if (!prev) continue;
+          c.phone.people[prev.id] = cleanPerson({ ...prev, ...Object.fromEntries(['snsNick', 'handle', 'bio'].filter((k) => typeof n[k] === 'string').map((k) => [k, n[k]])) });
+        }
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
       });
     },
     async deletePerson({ chatId, personId }, user) {
@@ -3273,9 +3294,27 @@ export function start(api) {
         const base = preset && BOARD_PRESETS[preset] ? BOARD_PRESETS[preset] : {};
         const b = cleanBoard({ ...(i >= 0 ? list[i] : { at: c.clock.min }), ...base, ...board, id: i >= 0 ? list[i].id : undefined });
         if (!b) throw new Error('게시판 이름을 적어 주세요.');
+        if (i >= 0 && b.auto && !list[i].auto) b.at = c.clock.min; // 다시 켠 때부터 센다
         if (i >= 0) list[i] = b; else { if (list.length >= 20) throw new Error('게시판은 20개까지예요.'); list.push(b); }
         await savePhone(c.phone, user);
         return { ...(await publicState(await ctxOf(chatId, user), user)), boardId: b.id };
+      });
+    },
+    // 자동 갱신을 한꺼번에 또는 게시판 하나만. boardId가 없으면 모든 게시판
+    async saveBoardAuto({ chatId, boardId, auto, every, commEvery }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        if (boardId && !c.phone.comm.boards.some((b) => b.id === boardId)) throw new Error('게시판을 찾지 못했습니다.');
+        if (commEvery != null) c.phone.cfg = cleanCfg({ ...c.phone.cfg, commEvery });
+        if (auto != null || every != null) c.phone.comm.boards = c.phone.comm.boards.map((b) => {
+          if (boardId && b.id !== boardId) return b;
+          const n = cleanBoard({ ...b, ...(auto != null ? { auto: !!auto } : {}), ...(every != null ? { every } : {}) });
+          if (n.auto && !b.auto) n.at = c.clock.min; // 다시 켠 때부터 센다(켜자마자 몰려 갱신되지 않게)
+          return n;
+        });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
       });
     },
     async deleteBoard({ chatId, boardId }, user) {

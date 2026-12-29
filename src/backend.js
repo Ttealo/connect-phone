@@ -4,7 +4,7 @@ import {
   hasBlock, blockSummary, parseStoryTime, fmtFull, fmtLabel, fmtSpan, clampInt, str, rid, colorOf, findPerson, threadTitle, storyCastOf, storyMet, metBy, dramaturgOf,
   cleanTheme, buildSnsView, parseFeed, parseReactions, buildFeedMessages, buildReactMessages, snsAuthor, cleanPost,
   cleanCfg, updateCrowd, buildProactiveMessages, parseBlock, isMeName, findServer, snsCast,
-  cleanBoard, cleanCPost, buildCommView, parseBoard, parseCommReactions, buildBoardMessages, buildCommReactMessages, commAuthor, commName, BOARD_PRESETS,
+  cleanBoard, boardEvery, cleanCPost, buildCommView, parseBoard, parseCommReactions, buildBoardMessages, buildCommReactMessages, commAuthor, commName, BOARD_PRESETS,
   buildStoryReactMessages, parseStoryReactions, isFanName,
   buildNewsView, parseResults, parseNews, parsePage, webPeople, buildSearchMessages, buildPageMessages, buildNewsMessages,
   hasLog, stripLog, addLog, renderLog, logLines, okEmoji, cleanNotif, snsName, fmtHM,
@@ -872,7 +872,7 @@ export function start(api) {
       else if (cfg.snsAuto && now - auto.snsAt >= cfg.snsEvery * 60) { auto.snsAt = now; due.sns = true; changed = true; }
       // 게시판: 자동 켠 것 중 가장 오래된 하나만(한 번에 모델 1회)
       for (const b of c.phone.comm.boards) if (b.auto && (b.at == null || now < b.at)) { b.at = now; changed = true; }
-      const stale = c.phone.comm.boards.filter((b) => b.auto && b.at != null && now - b.at >= cfg.commEvery * 60).sort((a, z) => a.at - z.at)[0];
+      const stale = c.phone.comm.boards.filter((b) => b.auto && b.at != null && now - b.at >= boardEvery(b, cfg) * 60).sort((a, z) => a.at - z.at)[0];
       if (stale) { stale.at = now; due.board = stale.id; changed = true; }
       // 뉴스: 한 번이라도 불러온 뒤부터
       const web = c.phone.web;
@@ -1029,6 +1029,20 @@ export function start(api) {
         c.phone.people[p.id] = p;
         await savePhone(c.phone, user);
         return { ...(await publicState(await ctxOf(chatId, user), user)), personId: p.id };
+      });
+    },
+    // SNS 닉네임·핸들 한꺼번에(활동량 등 다른 것은 그대로)
+    async saveSnsNames({ chatId, names }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        for (const n of Array.isArray(names) ? names : []) {
+          const prev = c.phone.people[n?.id];
+          if (!prev) continue;
+          c.phone.people[prev.id] = cleanPerson({ ...prev, ...Object.fromEntries(['snsNick', 'handle', 'bio'].filter((k) => typeof n[k] === 'string').map((k) => [k, n[k]])) });
+        }
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
       });
     },
     async deletePerson({ chatId, personId }, user) {
@@ -1347,9 +1361,27 @@ export function start(api) {
         const base = preset && BOARD_PRESETS[preset] ? BOARD_PRESETS[preset] : {};
         const b = cleanBoard({ ...(i >= 0 ? list[i] : { at: c.clock.min }), ...base, ...board, id: i >= 0 ? list[i].id : undefined });
         if (!b) throw new Error('게시판 이름을 적어 주세요.');
+        if (i >= 0 && b.auto && !list[i].auto) b.at = c.clock.min; // 다시 켠 때부터 센다
         if (i >= 0) list[i] = b; else { if (list.length >= 20) throw new Error('게시판은 20개까지예요.'); list.push(b); }
         await savePhone(c.phone, user);
         return { ...(await publicState(await ctxOf(chatId, user), user)), boardId: b.id };
+      });
+    },
+    // 자동 갱신을 한꺼번에 또는 게시판 하나만. boardId가 없으면 모든 게시판
+    async saveBoardAuto({ chatId, boardId, auto, every, commEvery }, user) {
+      return serial(user, async () => {
+        const c = await ctxOf(chatId, user);
+        if (!c.phone) throw new Error('폰이 없습니다.');
+        if (boardId && !c.phone.comm.boards.some((b) => b.id === boardId)) throw new Error('게시판을 찾지 못했습니다.');
+        if (commEvery != null) c.phone.cfg = cleanCfg({ ...c.phone.cfg, commEvery });
+        if (auto != null || every != null) c.phone.comm.boards = c.phone.comm.boards.map((b) => {
+          if (boardId && b.id !== boardId) return b;
+          const n = cleanBoard({ ...b, ...(auto != null ? { auto: !!auto } : {}), ...(every != null ? { every } : {}) });
+          if (n.auto && !b.auto) n.at = c.clock.min; // 다시 켠 때부터 센다(켜자마자 몰려 갱신되지 않게)
+          return n;
+        });
+        await savePhone(c.phone, user);
+        return publicState(await ctxOf(chatId, user), user);
       });
     },
     async deleteBoard({ chatId, boardId }, user) {

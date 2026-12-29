@@ -197,6 +197,17 @@ click('.cp-chip', '익명'); await wait(10);
 ok([...root().querySelectorAll('.cp-f')].find((l) => l.textContent.startsWith('게시판 이름')).querySelector('input').value === '익명 게시판', '커뮤니티: 빠르게 만들기(익명)');
 click('.cp-btn', '저장'); await wait(80);
 ok(/아직 글이 없어요/.test(text()) && /익명/.test(root().querySelector('.cp-sh').textContent), '커뮤니티: 게시판 열림·익명 표시');
+click('.cp-homebar button', '홈'); await wait(20);
+click('.cp-app', '커뮤니티'); await wait(30);
+if (!root().querySelector('.cp-brd')) { click('.cp-sh button', '뒤로'); await wait(20); }
+click('.cp-sh button', '자동 갱신 설정'); await wait(30);
+ok(/한꺼번에/.test(text()) && /게시판마다/.test(text()) && root().querySelectorAll('.cp-asel').length === 1, '커뮤니티: 자동 갱신 한 화면');
+click('.cp-btn', '모두 끄기'); await wait(80);
+ok(root().querySelector('.cp-asel').value === 'off' && /켜진 게시판 0개/.test(text()), '커뮤니티: 모두 끄기');
+click('.cp-btn', '모두 공통으로 켜기'); await wait(80);
+ok(root().querySelector('.cp-asel').value === '0' && /켜진 게시판 1개/.test(text()), '커뮤니티: 모두 공통으로 켜기');
+click('.cp-sh button', '뒤로'); await wait(20);
+click('.cp-brd', '익명 게시판'); await wait(30);
 click('.cp-sh button', '새 글 불러오기'); await wait(700);
 ok(/새벽에 라면 먹는 사람/.test(text()) && /\[1\]/.test(text()) && /추천 3/.test(text()), '커뮤니티: 새 글·댓글 수·추천');
 click('.cp-q'); await wait(30);

@@ -342,6 +342,55 @@ test('커뮤니티: 게시판·익명/닉네임·반응·본편 글·주입·자
   assert.equal(asked.length, 1);
 });
 
+test('커뮤니티: 자동 갱신 한꺼번에·게시판마다', async () => {
+  const h = fakeHost();
+  const asked = [];
+  h.api.generate.quiet = async (req) => { const m = /fill the 「(.+?)」 board/.exec(req.messages[0].content); if (m) asked.push(m[1]); return { content: '[글 -5] 군중 (익명): 안녕\n하이\n[추천] 1' }; };
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  const a = (await h.ask('saveBoard', { chatId: 'chat1', board: { name: '가', anon: true } })).boardId;
+  let s = await h.ask('saveBoard', { chatId: 'chat1', board: { name: '나', anon: true } });
+  const b = s.boardId;
+  assert.deepEqual(s.boards.map((x) => [x.auto, x.every]), [[true, 0], [true, 0]]);
+  // 모두 끄기 → 하나만 1시간
+  s = await h.ask('saveBoardAuto', { chatId: 'chat1', auto: false });
+  assert.deepEqual(s.boards.map((x) => x.auto), [false, false]);
+  s = await h.ask('saveBoardAuto', { chatId: 'chat1', boardId: b, auto: true, every: 1 });
+  assert.deepEqual(s.boards.map((x) => [x.auto, x.every]), [[false, 0], [true, 1]]);
+  // 공통 주기는 24시간이어도 따로 정한 게시판은 1시간마다
+  s = await h.ask('saveBoardAuto', { chatId: 'chat1', commEvery: 24 });
+  assert.equal(s.cfg.commEvery, 24);
+  assert.deepEqual(s.boards.map((x) => [x.auto, x.every]), [[false, 0], [true, 1]]);
+  await h.ask('saveCfg', { chatId: 'chat1', cfg: { snsAuto: false, dm: false, newsAuto: false, storyEvery: 0 } });
+  await h.ask('skip', { chatId: 'chat1', minutes: 70 });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(asked, ['나']);
+  // 꺼 둔 것을 켜면 그때부터 센다 → 바로 갱신되지 않음
+  s = await h.ask('saveBoardAuto', { chatId: 'chat1', auto: true, every: 0 });
+  assert.deepEqual(s.boards.map((x) => [x.auto, x.every]), [[true, 0], [true, 0]]);
+  assert.equal(s.boards.find((x) => x.id === a).at, s.clock.min);
+  await h.ask('skip', { chatId: 'chat1', minutes: 70 });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(asked, ['나']);
+  await assert.rejects(async () => { const r = await h.ask('saveBoardAuto', { chatId: 'chat1', boardId: '없음', auto: true }); if (r?.ok === false) throw new Error(r.error); });
+});
+
+test('SNS 닉네임: 메신저 이름은 그대로, 모델에 짝을 알려 주고 닉네임으로 써도 그 사람', async () => {
+  const h = fakeHost();
+  const asked = [];
+  h.api.generate.quiet = async (req) => { const sys = req.messages[0].content; if (/fill the SNS feed/.test(sys)) { asked.push(sys); return { content: '[글 -5] 생각없음: 정말 아무 생각 없다\n[좋아요] 3\n[댓글] 콜백(SNS nick: 생각없음 @no_thoughts): 진짜임' }; } return { content: '(답 없음)' }; };
+  start(h.api);
+  await h.ask('state', { chatId: 'chat1', create: true });
+  let s = await h.ask('saveSnsNames', { chatId: 'chat1', names: [{ id: 'c:cb', snsNick: '생각없음', handle: 'no_thoughts' }, { id: '없는사람', snsNick: 'x' }] });
+  assert.deepEqual([s.people['c:cb'].name, s.people['c:cb'].nick, s.people['c:cb'].snsNick, s.people['c:cb'].handle], ['콜백', '콜백', '생각없음', 'no_thoughts']);
+  assert.equal(s.people['없는사람'], undefined);
+  await h.ask('snsRefresh', { chatId: 'chat1' });
+  for (let i = 0; i < 100 && !(s = await h.ask('state', { chatId: 'chat1' })).sns.some((p) => p.src === 'phone'); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.match(asked[0], /콜백\(SNS nick: 생각없음 @no_thoughts\)/);
+  const p = s.sns.find((x) => x.src === 'phone');
+  assert.deepEqual([p.from, p.comments[0]?.from], ['c:cb', 'c:cb']);
+});
+
 test('웹: 뉴스·검색·페이지·즐겨찾기·기록·주입·자동', async () => {
   const h = fakeHost();
   const asked = [];
