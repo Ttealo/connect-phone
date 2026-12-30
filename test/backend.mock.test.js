@@ -552,8 +552,8 @@ test('본편 기억(세계·줄거리)·폰 흐름 정리·주입·자동', asyn
   const h = fakeHost();
   const asked = [];
   h.api.world_books = {
-    getActivated: async () => [{ id: 'e1', comment: '세계관', keys: ['서울'] }, { id: 'e2', comment: '빈 항목' }],
-    entries: { get: async (id) => ({ e1: { content: '2026년 서울. 인디 게임 붐.' }, e2: { content: '' } })[id] },
+    getActivated: async () => [{ id: 'e1', comment: '세계관', keys: ['서울'] }, { id: 'e2', comment: '빈 항목' }, { id: 'e3', comment: '비밀' }, { id: 'e4', comment: '코덱스 인물' }],
+    entries: { get: async (id) => ({ e1: { content: '2026년 서울. 인디 게임 붐.' }, e2: { content: '' }, e3: { content: '하루의 정체는 가면 영웅', extensions: { lumibooks_codex: { file: 'knowledge' } } }, e4: { content: '콜백은 1인 개발자', extensions: { lumibooks_codex: { file: 'characters' } } } })[id] },
   };
   h.api.generate.quiet = async (req) => {
     const sys = req.messages[0].content;
@@ -578,6 +578,8 @@ test('본편 기억(세계·줄거리)·폰 흐름 정리·주입·자동', asyn
   assert.deepEqual(s.story.plot, ['하루가 콜백의 TRPG 세션에 늦게 접속했다', '콜백이 투덜댔다']);
   assert.equal(s.story.behind, 0);
   assert.match(asked[0].user, /2026년 서울\. 인디 게임 붐\./);
+  assert.match(asked[0].user, /콜백은 1인 개발자/);
+  assert.doesNotMatch(asked[0].user, /가면 영웅/); // 코덱스 비밀 기록은 빠진다
   assert.match(asked[0].user, /장면 1/);
   assert.match(asked[0].user, /장면 5$/); // 직접 누르면 최근 장면까지
   // 폰 활동 → 정리 전 소식

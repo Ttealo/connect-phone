@@ -710,8 +710,11 @@ export function start(api) {
       const act = await api.world_books?.getActivated?.(chatId, user);
       if (!Array.isArray(act)) return [];
       const out = [];
-      for (const e of act.slice(0, 12)) {
+      for (const e of act) {
+        if (out.length >= 12) break;
         const full = await api.world_books.entries.get(e.id, user).catch(() => null);
+        // 루미북스 코덱스의 비밀 기록(누가 무엇을 모르는지)은 폰의 세계·줄거리에 넣지 않는다
+        if (full?.extensions?.lumibooks_codex?.file === 'knowledge') continue;
         const content = stripBlocks(str(full?.content, 1500)).trim();
         if (content) out.push({ name: str(e.comment || full?.comment || (e.keys || [])[0] || '', 60), content });
       }
