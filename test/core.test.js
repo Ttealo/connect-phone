@@ -279,7 +279,7 @@ test('메신저: 답글·반응·고정이 보기·기록·답장 요청에 들�
 });
 
 test('폰 흐름·본편 기억: 정리 전 소식·대상·읽기·배경', async () => {
-  const { flowPending, flowBrief, storyTargets, parseStory, storyContext, buildReplyMessages } = await import('../src/core.js');
+  const { flowPending, flowBrief, storyTargets, parseStory, storyContext, buildReplyMessages, PROMPTS } = await import('../src/core.js');
   const phone = cleanPhone({ me: { name: '하루', nick: '하루' }, people: { 'c:cb': { id: 'c:cb', name: '콜백' } } }, 'c1');
   const sns = [
     { id: 'p1', from: 'me', text: '야식', photo: '컵라면', src: 'phone', comments: [{ from: 'c:cb', text: '또?' }] },
@@ -308,6 +308,12 @@ test('폰 흐름·본편 기억: 정리 전 소식·대상·읽기·배경', asy
   const ctx = storyContext(phone, '하루: 안녕');
   assert.equal(ctx, '(World)\n- 서울\n\n(Plot so far)\n- 하루가 지각했다\n\n(Recent flow on the phone — SNS, community, news)\n- 23:40 · [SNS] 콜백이 하루 야식 글에 "또?"\n\n(Recent scenes, verbatim)\n하루: 안녕');
   assert.equal(storyContext(cleanPhone({}, 'c2'), ''), '');
+  // 여럿이 보는 글(open)에는 「(○○만 앎)」 줄을 주지 않는다. DM에는 그대로
+  const secret = { ...phone, story: { ...phone.story, world: ['서울', '하루는 가면 영웅이다 (하루만 앎)'], plot: ['하루가 지각했다', '하루가 몰래 변신했다(하루만 앎)'] } };
+  assert.match(storyContext(secret, ''), /가면 영웅[\s\S]*몰래 변신/);
+  assert.doesNotMatch(storyContext(secret, '', { open: true }), /가면 영웅|몰래 변신/);
+  assert.match(storyContext(secret, '', { open: true }), /서울[\s\S]*지각했다/);
+  for (const k of ['feed', 'snsReact', 'storyReact', 'board', 'commReact', 'search', 'page', 'news']) assert.match(PROMPTS[k], /Writers here know only what was public/, k);
   // 답장 지침: 메신저처럼 짧게
   const sys = buildReplyMessages({ view, phone, key: 'dm:c:cb', personaName: '하루', cards: {}, recentStory: ctx, clock: { known: false } }).map((m) => m.content).join('\n');
   assert.match(sys, /usually one sentence per message/);

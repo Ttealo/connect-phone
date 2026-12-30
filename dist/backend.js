@@ -577,9 +577,12 @@ export function cleanMarks(m) {
 }
 // ── 지침(프롬프트): 영문 기본값. 설정(prompts)에서 바꿀 수 있다. {{이름}} 자리에 값이 들어가고, 그 자리만 있는 줄은 값이 비면 빠진다 ──
 // 출력 형식 표시([글 -N], [댓글], DM 이름:, [세계] …)는 읽는 쪽이 그대로 찾으므로 바꾸면 안 된다.
+// 폰 안에서 여럿이 보는 글(게시판·SNS·뉴스·웹)이 시트와 본편 서술의 비밀을 쓰지 않게 한다
+const PUBLIC_ONLY_EN = `- Writers here know only what was public: broadcasts, clips, what a bystander could see, what was said openly. The cards, plot and scenes also hold secrets; those are for your reference only. Hidden identities, real names behind aliases, weaknesses, how a power works or what it costs, and private scenes never appear, not even as a hint, a joke or a lucky guess. People from the cards write only from what they themselves know, and give away nothing they would keep secret.`;
 const WEB_RULES_EN = `- This is the internet inside the story's world. Real site names are fine, and so are sites that would exist in this world.
 - Don't use the names of the owner or the people around them as names of cities, media or companies. Secret organizations, closed facilities and classified events don't appear unless they are public in that world (if at all, only as rumor or conspiracy theory).
-- About people, only what would be public in that world (SNS, articles, official bios, what others say). No card secrets, inner thoughts, or things only the owner knows. Most people barely show up in search.`;
+- About people, only what would be public in that world (SNS, articles, official bios, what others say). No card secrets, inner thoughts, or things only the owner knows. Most people barely show up in search.
+${PUBLIC_ONLY_EN}`;
 export const PROMPTS = {
   reply: `You play the people inside a phone messenger. Place: {{where}}.
 Who can reply: {{names}}. The other side is the phone's owner, {{owner}}. Never write the owner's words or actions.
@@ -624,6 +627,7 @@ Output format — only these lines:
 - Only what would really be posted on SNS (like Instagram or X). No narration or action descriptions. Hashtags, emoji and abbreviations as fits the person.
 - Keep each person's voice, personality and relationships as in their card. It's a public feed: secrets told only in DMs don't get posted.
 - Never write the owner's posts or comments.
+${PUBLIC_ONLY_EN}
 - Fit the current time, each person's life and the story's situation. Don't repeat posts already in the feed.
 - Supporting people have no card: keep them light, true to their name and note. Crowd accounts stay consistent (same name = same person).
 - Write the posts in Korean.`,
@@ -636,6 +640,7 @@ Output format — only these lines:
 
 - Only what would really appear on SNS. No narration or action descriptions. Hashtags, emoji and abbreviations as fits the person.
 - Keep each person's voice, personality and relationships as in their card. It's public: secrets told only in DMs don't show up.
+${PUBLIC_ONLY_EN}
 - Never write the owner's comments.
 - Write in Korean.`,
   storyReact: `You write the public's reactions to posts that just appeared in the story, as shown on {{owner}}'s phone.
@@ -643,6 +648,7 @@ These posts just appeared in the story. Write the public's reaction to each.
 - If the story text gives numbers or comments for a post, use exactly those first.
 - Match the scale the story describes: "반응 폭발" means high counts and 5-8 lively comments; a quiet post gets few or none.
 - Never contradict the story or reveal what only the characters present know.
+${PUBLIC_ONLY_EN}
 - Never write the owner's comments.
 
 People the owner knows (only if they'd show up): {{cast}}
@@ -673,6 +679,7 @@ body (may be several lines)
 {{adultRule}}
 - Personalities, interests and voices as in the cards. People with no interest in the topic don't show up. Most posts and comments are by the crowd. Never write posts or comments by the owner.
 - The current time, the story and the lives of people around the owner may subtly show through. Don't repeat existing posts.
+${PUBLIC_ONLY_EN}
 - Write in Korean.`,
   commReact: `You play the people of the 「{{board}}」 community board ({{kind}}). The phone's owner is {{owner}}.
 {{task}}
@@ -686,6 +693,7 @@ Output format — only these lines:
 {{anonRule}}
 {{adultRule}}
 - Personalities and voices as in the cards. Most comments are by the crowd. Never write the owner's comments.
+${PUBLIC_ONLY_EN}
 - Write in Korean.`,
   search: `You are the search engine on {{owner}}'s phone. Write 5-7 search results for 「{{q}}」.
 World: {{world}}
@@ -727,12 +735,12 @@ Condense the "new activity" below (SNS, community, web, news) into 2-6 lines. On
   story: `You condense a long role-play story so that the people inside its world's phones (those using messengers, SNS, boards and news) can refer to it.
 Output only these two parts, nothing else:
 [세계]
-- what people in the phone would know about the world, era, places, organizations and rules (10 lines at most)
+- what anyone in this world would know about the world, era, places, organizations and rules (10 lines at most). Never a secret here; secrets go in [줄거리]
 [줄거리]
 - what has happened so far, in time order (14 lines at most)
 
 - Continue from the previous plot and add the new scenes. Merge older events more briefly. The last line is the current situation.
-- Keep relationship changes, promises and events that could become rumors. For secrets, note who knows (e.g. "(헨리만 앎)").
+- Keep relationship changes, promises and events that could become rumors. End every line that holds a secret with who knows it, e.g. "(헨리만 앎)".
 - The protagonist is {{owner}}. Each line under 120 Korean characters. Write in Korean.`,
   world: `You read the setting of a role-play story and decide what "the phone" and its apps are inside that world, so that a phone add-on fits the world.
 The add-on shows a phone with: messenger (DMs, group servers with channels), text messages to people outside the messenger, an SNS feed, community boards, web search and pages, and news. These features stay; only what they ARE in this world changes.
@@ -782,6 +790,7 @@ where news comes from and its sections, outlets and style
   inject: `Rules:
 - The scene continues from the "Now" time and place above. Don't skip time that passed on the phone.
 - Each phone conversation is known only to those in it. Anyone absent doesn't know its content.
+- Posts, comments and news in the block are written by people who know only what was visible or said in public. They never recognize a hidden identity or mention a secret from the narration.
 - A promise made on the phone is only a promise, not something already carried out.
 - Phone messages written in the block (DM, SMS, channel) are short like a real messenger (one or two sentences).`,
   voice: `VOICE GUIDE — every person stays themselves
@@ -1176,8 +1185,10 @@ export function parseStory(text) {
   return out;
 }
 // 폰 안 생성(답장·SNS·게시판·뉴스·검색)에 줄 이야기 배경: 세계 + 줄거리 + 폰 흐름(나만 아는 웹 제외) + 최근 장면
-export function storyContext(phone, recent, { flow = true } = {}) {
-  const s = phone.story;
+// open = 여럿이 보는 글에 쓸 때. 「(○○만 앎)」으로 끝나는 비밀 줄을 빼고 준다(DM·선톡에는 그대로)
+export function storyContext(phone, recent, { flow = true, open = false } = {}) {
+  const pub = (list) => (open ? list.filter((l) => !/만\s*앎\s*[)）]\s*\.?$/.test(l)) : list);
+  const s = { world: pub(phone.story.world), plot: pub(phone.story.plot) };
   const fl = flow ? phone.flow.lines.filter((l) => !/나만 앎|\[웹/.test(l)).slice(-6) : [];
   return [
     s.world.length ? `(World)\n${s.world.map((l) => `- ${l}`).join('\n')}` : '',
@@ -2324,7 +2335,7 @@ export function start(api) {
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
     const cards = await cardsFor(c, snsCast(c.view).map((x) => x.id).filter((id) => c.phone.people[id]?.characterId || c.phone.people[id]?.note), user);
-    const text = await callLLM(user, buildFeedMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName)), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings, { phone: c.phone, kind: 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildFeedMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName), { open: true }), clock: c.clock, personaName: c.personaName, feed: c.sns }), settings, { phone: c.phone, kind: 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const posts = parseFeed(text);
     if (!posts.length) { log('info', `피드 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -2361,7 +2372,7 @@ export function start(api) {
     if (!post) return;
     const ids = [...new Set([post.from, ...post.comments.map((k) => k.from), ...castIds(c)].filter((x) => x && x !== 'me' && c.view.people[x]))];
     const cards = await cardsFor(c, ids, user);
-    const text = await callLLM(user, buildReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings, { phone: c.phone, kind: 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4), { open: true }), clock: c.clock, personaName: c.personaName, post, kind }), settings, { phone: c.phone, kind: 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const r = parseReactions(text);
     await serial(user, async () => {
       const cc = await ctxOf(chatId, user);
@@ -2418,7 +2429,7 @@ export function start(api) {
     if (!board) throw new Error('게시판을 찾지 못했습니다.');
     const ids = Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id);
     const cards = await cardsFor(c, ids, user);
-    const text = await callLLM(user, buildBoardMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, posts: c.comm.filter((q) => q.board === boardId) }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: 'comm', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildBoardMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4), { open: true }), clock: c.clock, personaName: c.personaName, posts: c.comm.filter((q) => q.board === boardId) }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: 'comm', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const posts = parseBoard(text);
     if (!posts.length) { log('info', `게시판 줄을 읽지 못함: ${text.slice(0, 120)}`); throw new Error('새 글을 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
@@ -2472,7 +2483,7 @@ export function start(api) {
     const ids = [...new Set([post.from, ...post.comments.map((k) => k.from)].filter((x) => x && x !== 'me' && c.view.people[x] && !c.view.people[x].auto))];
     const more = Object.values(c.view.people).filter((x) => !x.auto && (x.activity ?? 2) > 0 && (x.characterId || x.note)).map((x) => x.id);
     const cards = await cardsFor(c, [...new Set([...ids, ...more])], user);
-    const text = await callLLM(user, buildCommReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, post, kind }), settings, { phone: c.phone, kind: 'comm', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildCommReactMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, board, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4), { open: true }), clock: c.clock, personaName: c.personaName, post, kind }), settings, { phone: c.phone, kind: 'comm', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const r = parseCommReactions(text);
     await serial(user, async () => {
       const cc = await ctxOf(chatId, user);
@@ -2519,7 +2530,7 @@ export function start(api) {
       const cards = await cardsFor(c, ids, user);
       const text = await callLLM(user, buildStoryReactMessages({
         prompts: settings.prompts, view: c.view, phone: c.phone, cards, posts, clock: c.clock, personaName: c.personaName,
-        recentStory: storyContext(c.phone, recentStoryText(c.msgs.slice(0, Math.max(0, i)), c.personaName, 2)),
+        recentStory: storyContext(c.phone, recentStoryText(c.msgs.slice(0, Math.max(0, i)), c.personaName, 2), { open: true }),
         scene: stripBlocks(c.msgs[i]?.content || '').trim().slice(0, 12000),
       }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: posts.some((x) => x.app === 'comm') ? 'comm' : 'sns', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
       const got = parseStoryReactions(text);
@@ -2561,7 +2572,7 @@ export function start(api) {
     const srch = c.phone?.web.searches.find((x) => x.id === searchId);
     if (!srch) return;
     const cards = await webCards(c, srch.q, user);
-    const text = await callLLM(user, buildSearchMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, q: srch.q, sns: c.sns }), settings, { phone: c.phone, kind: 'web', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildSearchMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4), { open: true }), clock: c.clock, personaName: c.personaName, q: srch.q, sns: c.sns }), settings, { phone: c.phone, kind: 'web', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const results = parseResults(text);
     if (!results.length) { log('info', `검색 결과를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('검색 결과를 읽지 못했습니다. 다시 검색해 주세요.'); }
     await serial(user, async () => {
@@ -2580,7 +2591,7 @@ export function start(api) {
     if (!pg) return;
     const kind = pg.key.startsWith('n:') ? 'news' : pg.key.startsWith('a:') ? 'addr' : 'search';
     const cards = await webCards(c, `${pg.title} ${pg.desc} ${pg.q}`, user);
-    const text = await callLLM(user, buildPageMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, target: { kind, title: pg.title, site: pg.site, desc: pg.desc, q: pg.q }, sns: c.sns }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: 'web', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
+    const text = await callLLM(user, buildPageMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, cards, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4), { open: true }), clock: c.clock, personaName: c.personaName, target: { kind, title: pg.title, site: pg.site, desc: pg.desc, q: pg.q }, sns: c.sns }), { ...settings, maxTokens: Math.max(settings.maxTokens, 2000) }, { phone: c.phone, kind: 'web', owner: c.personaName, names: cards.map((x) => x.name).join(', ') });
     const r = parsePage(text);
     if (!r.body) { log('info', `페이지를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('페이지를 읽지 못했습니다. 다시 불러와 주세요.'); }
     await serial(user, async () => {
@@ -2598,7 +2609,7 @@ export function start(api) {
     const settings = await loadSettings(user);
     const c = await ctxOf(chatId, user);
     if (!c.phone) throw new Error('폰이 없습니다.');
-    const text = await callLLM(user, buildNewsMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4)), clock: c.clock, personaName: c.personaName, news: c.news }), settings, { phone: c.phone, kind: 'web', app: 'news', owner: c.personaName });
+    const text = await callLLM(user, buildNewsMessages({ prompts: settings.prompts, view: c.view, phone: c.phone, recentStory: storyContext(c.phone, recentStoryText(c.msgs, c.personaName, 4), { open: true }), clock: c.clock, personaName: c.personaName, news: c.news }), settings, { phone: c.phone, kind: 'web', app: 'news', owner: c.personaName });
     const list = parseNews(text);
     if (!list.length) { log('info', `뉴스를 읽지 못함: ${text.slice(0, 120)}`); throw new Error('뉴스를 읽지 못했습니다. 다시 눌러 주세요.'); }
     await serial(user, async () => {
