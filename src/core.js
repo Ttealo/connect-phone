@@ -482,7 +482,9 @@ export const BOARD_PRESETS = {
   adult: { name: '성인 게시판', anon: true, adult: true, topic: '19+ 익명 게시판. 연애·성·술·밤 이야기. 등장하는 사람은 모두 성인.' },
 };
 const cleanCComment = (c) => (c && typeof c.text === 'string' && c.text.trim() ? { id: str(c.id, 40) || rid('k'), from: str(c.from, 80) || 'crowd', shown: str(c.shown, 30), text: str(c.text, 1500).trim(), at: Number.isFinite(c.at) ? c.at : null } : null);
-const cleanCMeta = (m = {}) => ({ up: clampInt(m.up, 0, 9999999, 0), upped: !!m.upped, ...(m.seeded ? { seeded: true } : {}), views: clampInt(m.views, 0, 99999999, 0), comments: (Array.isArray(m.comments) ? m.comments : []).map(cleanCComment).filter(Boolean).slice(-300) });
+// 본편에서 온 글을 폰에서 고친 것(본편 원문은 그대로, 폰에 보이는 것만 바뀜)
+const cleanEdit = (e) => (e && typeof e.title === 'string' && e.title.trim() ? { title: str(e.title, 120).trim(), text: str(e.text, 6000).trim() } : null);
+const cleanCMeta = (m = {}) => ({ up: clampInt(m.up, 0, 9999999, 0), upped: !!m.upped, ...(m.seeded ? { seeded: true } : {}), ...(cleanEdit(m.edit) ? { edit: cleanEdit(m.edit) } : {}), views: clampInt(m.views, 0, 99999999, 0), comments: (Array.isArray(m.comments) ? m.comments : []).map(cleanCComment).filter(Boolean).slice(-300) });
 export function cleanBoard(b = {}) {
   const name = str(b.name, 30).trim();
   if (!name) return null;
@@ -1462,7 +1464,8 @@ export function buildFeedMessages({ view, phone, cards, recentStory, clock, pers
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only the new posts, in the format.` }];
 }
-// 반응 요청: kind = 'post'(내 글에 좋아요·댓글) | 'comment'(내 댓글에 답글)
+// 반응 요청: kind = 'post'(내 글에 좋아요·댓글) | 'comment'(내 댓글에 답글) | 'more'(글 안의 「반응 더 부르기」)
+const REACT_MORE = "Continue from the comments so far without repeating them. If the owner's latest comment has no answer yet, someone answers it.";
 export function buildReactMessages({ view, phone, cards, recentStory, clock, personaName, post, kind, prompts }) {
   const known = Object.values(view.people).filter((p) => !p.auto).map(snsLabel);
   const author = snsName(view, phone, post.from);
@@ -1470,8 +1473,9 @@ export function buildReactMessages({ view, phone, cards, recentStory, clock, per
     owner: ownerOf(phone, personaName),
     task: kind === 'post'
       ? `The owner just posted. Followers react: write a like count and 0-4 comments. Only people who would know the owner comment: ${known.join(', ') || '(none)'}.`
-      : `The owner commented on ${author}'s post. ${post.from === 'me' ? '' : `If it's natural, ${author} (the poster) replies. `}Others join only if natural. If nobody would answer, write only "(답 없음)".`,
-    likesLine: kind === 'post' ? '[좋아요] number' : '',
+      : kind === 'more' ? `More people have seen this post since. ${REACT_MORE} Write the new like total (now ${post.likes || 0}, never lower) and 1-4 new comments. People who might comment: ${known.join(', ') || '(none)'}; strangers may too.`
+        : `The owner commented on ${post.from === 'me' ? 'their own' : `${author}'s`} post. Write 1-3 replies${post.from === 'me' ? '' : `, usually from ${author} (the poster)`}. Others may join. At least one must answer the owner's latest comment.`,
+    likesLine: kind === 'comment' ? '' : '[좋아요] number',
   }, prompts);
   const ctx = [
     nowLine(clock), cardsBlock(cards), storyBlock(recentStory),
@@ -1507,7 +1511,7 @@ export function buildCommView(phone, fold, view, personaName = '') {
     if (!b) continue;
     const from = commAuthor(view, phone, c.from, personaName);
     const { id, oldId } = storyIds(c, c.board, c.from, c.title, c.text);
-    out.push({ id, oldId, msgId: c.msgId, board: b.id, from, shown: c.shown || commShown(b, view, phone, from, ''), title: c.title, text: c.text, ...cleanCMeta(phone.comm.meta[id] || phone.comm.meta[oldId] || {}), at: c.at, src: 'story', pos: c.idx * 1000 + c.line });
+    out.push({ id, oldId, msgId: c.msgId, board: b.id, from, shown: c.shown || commShown(b, view, phone, from, ''), title: c.title, text: c.text, ...cleanCMeta(phone.comm.meta[id] || phone.comm.meta[oldId] || {}), ...(cleanEdit(phone.comm.meta[id]?.edit) || {}), at: c.at, src: 'story', pos: c.idx * 1000 + c.line });
   }
   const anonFix = (b, x) => (b?.anon && ANON_WORDS.includes(x.shown) ? { ...x, shown: '익명' } : x);
   for (const q of phone.comm.posts) { const b = phone.comm.boards.find((x) => x.id === q.board); out.push({ ...anonFix(b, q), comments: q.comments.map((k) => anonFix(b, k)), src: 'phone', pos: idxOf(q.after, q.afterIdx) * 1000 + 500 + q.seq / 1e6 }); }
@@ -1598,9 +1602,10 @@ export function buildCommReactMessages({ view, phone, board, cards, recentStory,
     ...commRuleVars(board),
     task: kind === 'post'
       ? `The owner just posted (shown as: ${post.shown || commShown(board, view, phone, 'me', '')}). ${board.anon ? "Others don't know who wrote it. " : ''}Write an upvote count and 2-6 comments.`
-      : 'The owner commented on this post. If the poster or others would naturally answer, write 0-3 comments. Otherwise write only "(답 없음)".',
+      : kind === 'more' ? `More people have found this post since. ${REACT_MORE} Write the new upvote total (now ${post.up || 0}, never lower) and 2-5 new comments.`
+        : "The owner commented on this post. Write 1-4 comments from the poster or others: they answer, joke, argue or agree. At least one must answer the owner's latest comment.",
     cast: commCastLines(view, board) || '(none)',
-    upLine: kind === 'post' ? '[추천] number' : '',
+    upLine: kind === 'comment' ? '' : '[추천] number',
   }, prompts);
   const ctx = [
     nowLine(clock), cardsBlock(cards), storyBlock(recentStory),
@@ -1671,12 +1676,21 @@ export function cleanWeb(r = {}) {
     id: str(n.id, 40) || rid('n'), src: str(n.src, 30).trim(), title: str(n.title, 120).trim(), desc: str(n.desc, 300).trim(),
     at: Number.isFinite(n.at) ? n.at : null, seq: Number.isFinite(n.seq) ? n.seq : 0,
   })).slice(-80);
-  return { searches, pages, news, newsAt: Number.isFinite(x.newsAt) ? x.newsAt : null };
+  // 본편에서 온 뉴스를 폰에서 고친 것: 뉴스 id → { sig(원문 지문), title, desc }
+  const newsEdit = Object.fromEntries(Object.entries(x.newsEdit && typeof x.newsEdit === 'object' ? x.newsEdit : {}).filter(([k, v]) => /^s:/.test(k) && v && typeof v.title === 'string' && v.title.trim()).slice(-200)
+    .map(([k, v]) => [str(k, 120), { sig: str(v.sig, 20), title: str(v.title, 120).trim(), desc: str(v.desc, 300).trim() }]));
+  return { searches, pages, news, newsEdit, newsAt: Number.isFinite(x.newsAt) ? x.newsAt : null };
 }
 // 뉴스 보기: 본편 블록 뉴스 + 폰 뉴스, 최신순
 export function buildNewsView(phone, fold) {
   const idxOf = makeIdxOf(fold.ids);
-  const out = (fold.news || []).map((n) => ({ id: `s:${n.msgId}:${n.line}`, src: n.src, title: n.title, desc: n.desc, at: n.at, from: 'story', pos: n.idx * 1000 + n.line }));
+  const out = (fold.news || []).map((n) => {
+    const id = `s:${n.msgId}:${n.line}`;
+    const sig = postSig(n.src, n.title, n.desc);
+    const e = phone.web.newsEdit?.[id];
+    const fix = e && e.sig === sig ? e : n;
+    return { id, src: n.src, title: fix.title, desc: fix.desc, at: n.at, from: 'story', pos: n.idx * 1000 + n.line };
+  });
   for (const n of phone.web.news) out.push({ ...n, from: 'phone', pos: n.seq });
   out.sort((a, b) => (a.at != null && b.at != null && a.at !== b.at ? b.at - a.at : b.pos - a.pos));
   return out;

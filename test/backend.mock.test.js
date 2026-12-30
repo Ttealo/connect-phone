@@ -1016,3 +1016,92 @@ test('본편 글 반응: 0.13까지 단 댓글(지문 없는 id)은 이어짐', 
   const s = await st(h);
   assert.deepEqual([s.sns[0].likes, s.sns[0].comments[0].text], [1, '내 댓글']);
 });
+
+// 0.16.0: 반응이 말없이 사라지지 않게 · 반응 더 부르기 · 글과 뉴스 고치기
+async function postHost(replies) {
+  const h = await storyHost(replies);
+  const s = await h.ask('commPost', { chatId: 'chat1', boardId: (await st(h)).boards[0].id, title: '첫 글', text: '본문' });
+  await until(async () => !(await st(h)).snsBusy.length);
+  return { h, id: s.postId };
+}
+const quiet = (h) => until(async () => !(await st(h)).snsBusy.length);
+const POST1 = '[추천] 5\n[댓글] 주민1 (주민1): 오';
+
+test('댓글 반응: 빈 답·못 읽은 답은 글에 이유가 남고, 다시 부르면 지워짐', async () => {
+  const { h, id } = await postHost([POST1, '', '[댓글] 주민2 (주민2): 그건 아님', '음 글쎄요', '(답 없음)']);
+  await h.ask('commComment', { chatId: 'chat1', postId: id, text: '진짜?' });
+  await quiet(h);
+  let s = await st(h);
+  assert.equal(s.reactNotes[id].bad, true);
+  assert.match(s.reactNotes[id].text, /빈 답/);
+  assert.equal(s.comm[0].comments.at(-1).text, '진짜?');
+  assert.doesNotMatch(h.calls[1].messages[0].content, /답 없음/); // 내 댓글에는 꼭 답하게
+  assert.match(h.calls[1].messages[0].content, /At least one must answer the owner's latest comment/);
+  await h.ask('reactMore', { chatId: 'chat1', app: 'comm', postId: id }); // 마지막이 내 댓글 → 답글 다시
+  await quiet(h);
+  s = await st(h);
+  assert.equal(s.reactNotes[id], undefined);
+  assert.equal(s.comm[0].comments.at(-1).text, '그건 아님');
+  await h.ask('reactMore', { chatId: 'chat1', app: 'comm', postId: id }); await quiet(h);
+  assert.match((await st(h)).reactNotes[id].text, /읽지 못/);
+  await h.ask('reactMore', { chatId: 'chat1', app: 'comm', postId: id }); await quiet(h);
+  s = await st(h);
+  assert.deepEqual([s.reactNotes[id].bad, /아무도/.test(s.reactNotes[id].text)], [false, true]);
+});
+
+test('댓글 반응: 쓰는 중에 또 단 댓글도 버리지 않음', async () => {
+  const { h, id } = await postHost([POST1]);
+  let go; const gate = new Promise((r) => { go = r; });
+  const answers = ['[댓글] 주민2 (주민2): 하나', '[댓글] 주민3 (주민3): 둘'];
+  let n = 0;
+  h.api.generate.quiet = async (req) => { h.calls.push(req); const x = answers[n++]; if (n === 1) await gate; return { content: x }; };
+  await h.ask('commComment', { chatId: 'chat1', postId: id, text: 'A' });
+  await until(() => n === 1);
+  await h.ask('commComment', { chatId: 'chat1', postId: id, text: 'B' });
+  go();
+  await until(() => n === 2); await quiet(h);
+  assert.deepEqual((await st(h)).comm[0].comments.map((k) => k.text), ['오', 'A', 'B', '하나', '둘']);
+  assert.match(h.calls.at(-1).messages[1].content, /B/);
+});
+
+test('반응 더 부르기: 추천은 줄지 않고 댓글이 이어짐, SNS도 됨', async () => {
+  const { h, id } = await postHost([POST1, '[추천] 3\n[댓글] 주민4 (주민4): 뒷북', '[글 1]\n[추천] 9\n[댓글] 목격자: 오', '[좋아요] 30\n[댓글] 목격자: 또 옴']);
+  await h.ask('reactMore', { chatId: 'chat1', app: 'comm', postId: id }); await quiet(h);
+  let s = await st(h);
+  assert.deepEqual([s.comm[0].up, s.comm[0].comments.length], [5, 2]);
+  assert.match(h.calls[1].messages[0].content, /new upvote total \(now 5/);
+  h.messages.chat1.push({ id: 'a2', role: 'assistant', content: '본문\n<connect>\nSNS 콜백: 자료 정리\n</connect>' });
+  const sid = (await st(h)).sns[0].id;
+  await h.ask('reactMore', { chatId: 'chat1', app: 'sns', postId: sid }); await quiet(h);
+  await until(async () => (await st(h)).sns[0].seeded);
+  await h.ask('reactMore', { chatId: 'chat1', app: 'sns', postId: sid }); await quiet(h);
+  s = await st(h);
+  assert.deepEqual([s.sns[0].likes, s.sns[0].comments.map((k) => k.text)], [30, ['오', '또 옴']]);
+});
+
+test('글·뉴스 고치기: 폰 글, 본편 글(다시 뽑으면 안 붙음), 열어 본 기사 본문', async () => {
+  const { h, id } = await postHost([POST1, '[뉴스 -5] 데일리: 본명 실린 기사 | 요약', '[페이지] 본명 실린 기사 | 데일리\n본문에 본명']);
+  let s = await h.ask('commEdit', { chatId: 'chat1', postId: id, title: '고친 글', text: '고친 본문' });
+  assert.deepEqual([s.comm[0].title, s.comm[0].text, s.comm[0].comments.length], ['고친 글', '고친 본문', 1]);
+  await assert.rejects(h.ask('commEdit', { chatId: 'chat1', postId: id, title: ' ' }), /제목/);
+  const msg = (t) => ({ id: 'a2', role: 'assistant', content: `본문\n<connect>\n커뮤 동네/ㅇㅇ(주민): ${t} | 원문\n뉴스 일보: ${t} | 요약\n</connect>` });
+  h.messages.chat1.push(msg('원래'));
+  s = await st(h);
+  const p = s.comm.find((x) => x.src === 'story'); const n = s.web.news.find((x) => x.from === 'story');
+  await h.ask('commEdit', { chatId: 'chat1', postId: p.id, title: '폰에서 고침', text: '새 본문' });
+  s = await h.ask('newsEdit', { chatId: 'chat1', newsId: n.id, title: '고친 뉴스', desc: '고친 요약' });
+  assert.equal(s.comm.find((x) => x.src === 'story').title, '폰에서 고침');
+  assert.equal(s.web.news.find((x) => x.from === 'story').title, '고친 뉴스');
+  await h.ask('commUp', { chatId: 'chat1', postId: p.id });
+  h.messages.chat1[2] = msg('다시 뽑음');
+  s = await st(h);
+  assert.deepEqual([s.comm.find((x) => x.src === 'story').title, s.web.news.find((x) => x.from === 'story').title], ['다시 뽑음', '다시 뽑음']);
+  h.messages.chat1[2] = msg('원래');
+  assert.equal((await st(h)).comm.find((x) => x.src === 'story').title, '폰에서 고침');
+  await h.ask('newsRefresh', { chatId: 'chat1' }); await quiet(h);
+  const ph = (await st(h)).web.news.find((x) => x.from === 'phone');
+  const r = await h.ask('webOpen', { chatId: 'chat1', newsId: ph.id }); await quiet(h);
+  s = await h.ask('newsEdit', { chatId: 'chat1', newsId: ph.id, title: '이름 뺀 기사', desc: '새 요약', body: '이름 뺀 본문' });
+  const pg = s.web.pages.find((x) => x.id === r.pageId);
+  assert.deepEqual([s.web.news.find((x) => x.id === ph.id).title, pg.title, pg.body], ['이름 뺀 기사', '이름 뺀 기사', '이름 뺀 본문']);
+});

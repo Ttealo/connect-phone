@@ -223,7 +223,7 @@ test('웹: 줄 읽기·본편 뉴스·주입', async () => {
   const phone = cleanPhone({ me: { name: '하루', nick: '하루' }, web: { searches: [{ id: 'w1', q: '콜백 마감', results: [], at: mkMin(2026, 3, 14, 23, 10), seq: 1 }], pages: [{ id: 'p1', key: 'r:x', title: '마감 버티는 법', site: 'blog.kr', desc: '커피', at: mkMin(2026, 3, 14, 23, 12), seq: 2, mark: true }], news: [{ id: 'n1', src: '연합', title: '폭설', at: mkMin(2026, 3, 14, 22, 0), seq: 3 }] } }, 'c1');
   assert.equal(phone.seq, 3);
   assert.deepEqual(webHistory(phone).map((h) => h.kind), ['page', 'search']);
-  assert.deepEqual(cleanWeb({ pages: [{ title: '' }], searches: [{ q: ' ' }] }), { searches: [], pages: [], news: [], newsAt: null });
+  assert.deepEqual(cleanWeb({ pages: [{ title: '' }], searches: [{ q: ' ' }] }), { searches: [], pages: [], news: [], newsEdit: {}, newsAt: null });
   const news = buildNewsView(phone, fold);
   assert.deepEqual(news.map((n) => n.title), ['게임사 화재', '폭설']);
   const view = buildView(phone, fold, '하루');

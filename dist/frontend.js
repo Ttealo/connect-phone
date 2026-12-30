@@ -482,7 +482,9 @@ export const BOARD_PRESETS = {
   adult: { name: '성인 게시판', anon: true, adult: true, topic: '19+ 익명 게시판. 연애·성·술·밤 이야기. 등장하는 사람은 모두 성인.' },
 };
 const cleanCComment = (c) => (c && typeof c.text === 'string' && c.text.trim() ? { id: str(c.id, 40) || rid('k'), from: str(c.from, 80) || 'crowd', shown: str(c.shown, 30), text: str(c.text, 1500).trim(), at: Number.isFinite(c.at) ? c.at : null } : null);
-const cleanCMeta = (m = {}) => ({ up: clampInt(m.up, 0, 9999999, 0), upped: !!m.upped, ...(m.seeded ? { seeded: true } : {}), views: clampInt(m.views, 0, 99999999, 0), comments: (Array.isArray(m.comments) ? m.comments : []).map(cleanCComment).filter(Boolean).slice(-300) });
+// 본편에서 온 글을 폰에서 고친 것(본편 원문은 그대로, 폰에 보이는 것만 바뀜)
+const cleanEdit = (e) => (e && typeof e.title === 'string' && e.title.trim() ? { title: str(e.title, 120).trim(), text: str(e.text, 6000).trim() } : null);
+const cleanCMeta = (m = {}) => ({ up: clampInt(m.up, 0, 9999999, 0), upped: !!m.upped, ...(m.seeded ? { seeded: true } : {}), ...(cleanEdit(m.edit) ? { edit: cleanEdit(m.edit) } : {}), views: clampInt(m.views, 0, 99999999, 0), comments: (Array.isArray(m.comments) ? m.comments : []).map(cleanCComment).filter(Boolean).slice(-300) });
 export function cleanBoard(b = {}) {
   const name = str(b.name, 30).trim();
   if (!name) return null;
@@ -1462,7 +1464,8 @@ export function buildFeedMessages({ view, phone, cards, recentStory, clock, pers
   ].filter(Boolean).join('\n\n');
   return [{ role: 'system', content: sys }, { role: 'user', content: `${ctx}\n\nWrite only the new posts, in the format.` }];
 }
-// 반응 요청: kind = 'post'(내 글에 좋아요·댓글) | 'comment'(내 댓글에 답글)
+// 반응 요청: kind = 'post'(내 글에 좋아요·댓글) | 'comment'(내 댓글에 답글) | 'more'(글 안의 「반응 더 부르기」)
+const REACT_MORE = "Continue from the comments so far without repeating them. If the owner's latest comment has no answer yet, someone answers it.";
 export function buildReactMessages({ view, phone, cards, recentStory, clock, personaName, post, kind, prompts }) {
   const known = Object.values(view.people).filter((p) => !p.auto).map(snsLabel);
   const author = snsName(view, phone, post.from);
@@ -1470,8 +1473,9 @@ export function buildReactMessages({ view, phone, cards, recentStory, clock, per
     owner: ownerOf(phone, personaName),
     task: kind === 'post'
       ? `The owner just posted. Followers react: write a like count and 0-4 comments. Only people who would know the owner comment: ${known.join(', ') || '(none)'}.`
-      : `The owner commented on ${author}'s post. ${post.from === 'me' ? '' : `If it's natural, ${author} (the poster) replies. `}Others join only if natural. If nobody would answer, write only "(답 없음)".`,
-    likesLine: kind === 'post' ? '[좋아요] number' : '',
+      : kind === 'more' ? `More people have seen this post since. ${REACT_MORE} Write the new like total (now ${post.likes || 0}, never lower) and 1-4 new comments. People who might comment: ${known.join(', ') || '(none)'}; strangers may too.`
+        : `The owner commented on ${post.from === 'me' ? 'their own' : `${author}'s`} post. Write 1-3 replies${post.from === 'me' ? '' : `, usually from ${author} (the poster)`}. Others may join. At least one must answer the owner's latest comment.`,
+    likesLine: kind === 'comment' ? '' : '[좋아요] number',
   }, prompts);
   const ctx = [
     nowLine(clock), cardsBlock(cards), storyBlock(recentStory),
@@ -1507,7 +1511,7 @@ export function buildCommView(phone, fold, view, personaName = '') {
     if (!b) continue;
     const from = commAuthor(view, phone, c.from, personaName);
     const { id, oldId } = storyIds(c, c.board, c.from, c.title, c.text);
-    out.push({ id, oldId, msgId: c.msgId, board: b.id, from, shown: c.shown || commShown(b, view, phone, from, ''), title: c.title, text: c.text, ...cleanCMeta(phone.comm.meta[id] || phone.comm.meta[oldId] || {}), at: c.at, src: 'story', pos: c.idx * 1000 + c.line });
+    out.push({ id, oldId, msgId: c.msgId, board: b.id, from, shown: c.shown || commShown(b, view, phone, from, ''), title: c.title, text: c.text, ...cleanCMeta(phone.comm.meta[id] || phone.comm.meta[oldId] || {}), ...(cleanEdit(phone.comm.meta[id]?.edit) || {}), at: c.at, src: 'story', pos: c.idx * 1000 + c.line });
   }
   const anonFix = (b, x) => (b?.anon && ANON_WORDS.includes(x.shown) ? { ...x, shown: '익명' } : x);
   for (const q of phone.comm.posts) { const b = phone.comm.boards.find((x) => x.id === q.board); out.push({ ...anonFix(b, q), comments: q.comments.map((k) => anonFix(b, k)), src: 'phone', pos: idxOf(q.after, q.afterIdx) * 1000 + 500 + q.seq / 1e6 }); }
@@ -1598,9 +1602,10 @@ export function buildCommReactMessages({ view, phone, board, cards, recentStory,
     ...commRuleVars(board),
     task: kind === 'post'
       ? `The owner just posted (shown as: ${post.shown || commShown(board, view, phone, 'me', '')}). ${board.anon ? "Others don't know who wrote it. " : ''}Write an upvote count and 2-6 comments.`
-      : 'The owner commented on this post. If the poster or others would naturally answer, write 0-3 comments. Otherwise write only "(답 없음)".',
+      : kind === 'more' ? `More people have found this post since. ${REACT_MORE} Write the new upvote total (now ${post.up || 0}, never lower) and 2-5 new comments.`
+        : "The owner commented on this post. Write 1-4 comments from the poster or others: they answer, joke, argue or agree. At least one must answer the owner's latest comment.",
     cast: commCastLines(view, board) || '(none)',
-    upLine: kind === 'post' ? '[추천] number' : '',
+    upLine: kind === 'comment' ? '' : '[추천] number',
   }, prompts);
   const ctx = [
     nowLine(clock), cardsBlock(cards), storyBlock(recentStory),
@@ -1671,12 +1676,21 @@ export function cleanWeb(r = {}) {
     id: str(n.id, 40) || rid('n'), src: str(n.src, 30).trim(), title: str(n.title, 120).trim(), desc: str(n.desc, 300).trim(),
     at: Number.isFinite(n.at) ? n.at : null, seq: Number.isFinite(n.seq) ? n.seq : 0,
   })).slice(-80);
-  return { searches, pages, news, newsAt: Number.isFinite(x.newsAt) ? x.newsAt : null };
+  // 본편에서 온 뉴스를 폰에서 고친 것: 뉴스 id → { sig(원문 지문), title, desc }
+  const newsEdit = Object.fromEntries(Object.entries(x.newsEdit && typeof x.newsEdit === 'object' ? x.newsEdit : {}).filter(([k, v]) => /^s:/.test(k) && v && typeof v.title === 'string' && v.title.trim()).slice(-200)
+    .map(([k, v]) => [str(k, 120), { sig: str(v.sig, 20), title: str(v.title, 120).trim(), desc: str(v.desc, 300).trim() }]));
+  return { searches, pages, news, newsEdit, newsAt: Number.isFinite(x.newsAt) ? x.newsAt : null };
 }
 // 뉴스 보기: 본편 블록 뉴스 + 폰 뉴스, 최신순
 export function buildNewsView(phone, fold) {
   const idxOf = makeIdxOf(fold.ids);
-  const out = (fold.news || []).map((n) => ({ id: `s:${n.msgId}:${n.line}`, src: n.src, title: n.title, desc: n.desc, at: n.at, from: 'story', pos: n.idx * 1000 + n.line }));
+  const out = (fold.news || []).map((n) => {
+    const id = `s:${n.msgId}:${n.line}`;
+    const sig = postSig(n.src, n.title, n.desc);
+    const e = phone.web.newsEdit?.[id];
+    const fix = e && e.sig === sig ? e : n;
+    return { id, src: n.src, title: fix.title, desc: fix.desc, at: n.at, from: 'story', pos: n.idx * 1000 + n.line };
+  });
   for (const n of phone.web.news) out.push({ ...n, from: 'phone', pos: n.seq });
   out.sort((a, b) => (a.at != null && b.at != null && a.at !== b.at ? b.at - a.at : b.pos - a.pos));
   return out;
@@ -2451,7 +2465,7 @@ export function setup(ctx) {
     if (!msg) return;
     if (!msg.requestId) {
       if (msg.type === 'changed' && msg.chatId === S.chatId) refreshSoon();
-      if (msg.type === 'error' && msg.chatId === S.chatId) { S.error = msg.thread ? `답장 실패: ${msg.error}` : String(msg.error || '실패'); render(); }
+      if (msg.type === 'error' && msg.chatId === S.chatId) { S.error = msg.thread ? `답장 실패: ${msg.error}` : String(msg.error || '실패'); const er = S.error; render(); toast(er, true); }
       return;
     }
     const w = waits.get(msg.requestId);
@@ -2864,7 +2878,19 @@ export function setup(ctx) {
   const reactBtn = (p) => (p.src !== 'story' || p.seeded ? null
     : reactBusy(p) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' })
       : el('button', { class: 'cp-link', type: 'button', text: '반응 불러오기', title: '이 글의 추천·댓글 쓰기(모델 1회)', onclick: () => ask('storyReact', { chatId: S.chatId, postId: p.id }).then(refreshSoon, (e) => { S.error = e.message; render(); }) }));
+  // 글 안 맨 아래: 쓰는 중 / 지난 결과(실패·아무도 안 닮) / 반응 부르기
+  const reactFoot = (app, p) => {
+    const busy = snsBusy(p.id) || reactBusy(p);
+    const note = S.d?.reactNotes?.[p.id];
+    if (busy) return el('div', { class: 'cp-sbusy', text: '반응이 달리는 중…' });
+    return el('div', { class: 'cp-col', style: 'align-items:center;gap:6px' }, [
+      note ? el('div', { class: 'cp-mut', style: `text-align:center${note.bad ? ';color:#d3383c' : ''}`, text: note.text }) : null,
+      el('button', { class: 'cp-link', style: 'padding:6px 14px;border:1px solid currentColor;border-radius:16px', type: 'button', text: note?.bad ? '다시 부르기' : p.src === 'story' && !p.seeded ? '반응 불러오기' : '반응 더 부르기', title: '추천·댓글을 이어서 쓰기(모델 1회)', onclick: () => ask('reactMore', { chatId: S.chatId, app, postId: p.id }).then(refreshSoon, (e) => { S.error = e.message; render(); }) }),
+    ]);
+  };
   const snsGo = (view, id = '') => go('sns', { sns: { view, id } });
+  // 고치기 저장: 되면 앞 화면으로, 안 되면 쓰던 글을 그대로 둔다
+  const saveEdit = async (type, data) => { let ok = false; await act(async () => { const r = await ask(type, { chatId: S.chatId, ...data }); ok = true; return r; }); if (ok) { S.pedit = null; goBack(); } };
   const snsIcon = {
     heart: (on) => `<svg viewBox="0 0 24 24" width="18" height="18" ${on ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2"'}><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.6 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>`,
     cmt: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H9l-5 4z" stroke-linejoin="round"/></svg>',
@@ -2887,7 +2913,7 @@ export function setup(ctx) {
       el('div', { class: 'cp-acts' }, [
         el('button', { class: p.liked ? 'cp-liked' : '', type: 'button', title: '좋아요', onclick: like }, [el('span', { html: snsIcon.heart(p.liked) }), String(p.likes || 0)]),
         el('button', { type: 'button', title: '댓글', onclick: () => { if (!full) snsGo('post', p.id); } }, [el('span', { html: snsIcon.cmt }), String(p.comments.length)]),
-        snsBusy(p.id) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' }) : reactBtn(p),
+        snsBusy(p.id) ? el('span', { class: 'cp-mut', text: '반응이 달리는 중…' }) : full ? null : reactBtn(p),
       ]),
       !full && p.comments.length ? el('button', { type: 'button', class: 'cp-mut', style: 'text-align:left', onclick: () => snsGo('post', p.id) }, [
         ((w1) => `${w1.name}${w1.real ? `(${w1.real})` : ''}`)(snsWho(p.comments[p.comments.length - 1].from)), `: ${p.comments[p.comments.length - 1].text.slice(0, 60)}`,
@@ -2976,7 +3002,7 @@ export function setup(ctx) {
         el('div', { class: 'cp-feed' }, [
           postCard(p, { full: true }),
           ...p.comments.map((k) => { const w = snsWho(k.from); return el('div', { class: 'cp-cmt' }, [avatar(w.name, w.color, 28, null, w.img), el('div', { class: 'cp-grow' }, [el('b', { text: w.name, style: 'font-size:13px' }), realTag(w), el('span', { class: 'cp-mut', text: ` ${ago(k.at)}` }), el('div', { class: 'cp-ln', text: k.text })]), k.from === 'me' ? el('button', { class: 'cp-ib', type: 'button', title: '댓글 지우기', text: '✕', onclick: () => act(() => ask('snsDelete', { chatId: S.chatId, postId: p.id, commentId: k.id })) }) : null]); }),
-          snsBusy(p.id) ? el('div', { class: 'cp-sbusy', text: '답글이 달리는 중…' }) : null,
+          reactFoot('sns', p),
         ]),
         el('div', { class: 'cp-comp', style: 'background:#fff;border-top:1px solid #e7e9f0' }, [ta, el('button', { class: 'cp-send', type: 'button', title: '댓글', html: I.send, onclick: send })]),
       ]);
@@ -3105,6 +3131,19 @@ export function setup(ctx) {
         el('div', { class: 'cp-feed' }, [ti, ta, el('div', { class: 'cp-mut', text: `표시: ${b.anon ? '익명' : b.myNick || S.d.me.nick} — 올리면 사람들이 추천·댓글을 달아요(모델 1회).${b.anon ? ' 다른 사람들은 글쓴이가 누군지 몰라요.' : ''}` })]),
       ]);
     }
+    if (v.view === 'pedit' && b) {
+      const q = (S.d.comm || []).find((x) => x.id === v.id);
+      if (!q) return el('div', { class: 'cp-sns' }, [head(b.name), el('div', { class: 'cp-center cp-mut', text: '글이 없어요(지워졌거나 본편이 바뀜).' })]);
+      const e = S.pedit?.id === q.id ? S.pedit : (S.pedit = { id: q.id, title: q.title, text: q.text });
+      return el('div', { class: 'cp-sns' }, [
+        head('글 고치기', [el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => saveEdit('commEdit', { postId: q.id, title: e.title, text: e.text }) })]),
+        el('div', { class: 'cp-feed' }, [
+          el('label', { class: 'cp-f' }, ['제목', el('input', { value: e.title, oninput: (ev) => { e.title = ev.target.value; } })]),
+          el('label', { class: 'cp-f' }, ['내용', el('textarea', { rows: 10, value: e.text, oninput: (ev) => { e.text = ev.target.value; } })]),
+          q.src === 'story' ? el('div', { class: 'cp-mut', text: '본편에서 온 글이라 폰에 보이는 것만 바뀌어요. 본편 응답은 그대로예요.' }) : null,
+        ]),
+      ]);
+    }
     if (v.view === 'post' && b) {
       const q = (S.d.comm || []).find((x) => x.id === v.id);
       if (!q) return el('div', { class: 'cp-sns' }, [head(b.name), el('div', { class: 'cp-center cp-mut', text: '글이 없어요(지워졌거나 본편이 바뀜).' })]);
@@ -3112,7 +3151,7 @@ export function setup(ctx) {
       const send = () => { if (!ci.value.trim()) return; const text = ci.value; act(() => ask('commComment', { chatId: S.chatId, postId: q.id, text })); };
       ci.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); } });
       return el('div', { class: 'cp-sns' }, [
-        head(b.name, q.src === 'phone' && q.from === 'me' ? [el('button', { class: 'cp-ib', type: 'button', title: '글 지우기', text: '🗑', onclick: async () => { if (await confirmBox('이 글을 지울까요?')) { await act(() => ask('commDelete', { chatId: S.chatId, postId: q.id })); goBack(); } } })] : []),
+        head(b.name, [el('button', { class: 'cp-ib', type: 'button', title: '글 고치기', text: '✎', onclick: () => { S.pedit = { id: q.id, title: q.title, text: q.text }; cmGo('pedit', b.id, q.id); } }), ...(q.src === 'phone' && q.from === 'me' ? [el('button', { class: 'cp-ib', type: 'button', title: '글 지우기', text: '🗑', onclick: async () => { if (await confirmBox('이 글을 지울까요?')) { await act(() => ask('commDelete', { chatId: S.chatId, postId: q.id })); goBack(); } } })] : [])]),
         el('div', { class: 'cp-feed' }, [
           el('div', { class: 'cp-qbody' }, [
             el('h3', { text: q.title }),
@@ -3120,12 +3159,12 @@ export function setup(ctx) {
             q.text ? el('div', { class: 'cp-ptext', text: q.text }) : null,
             el('button', { class: `cp-upbtn${q.upped ? ' cp-on' : ''}`, type: 'button', text: `추천 ${q.up || 0}`, onclick: () => act(() => ask('commUp', { chatId: S.chatId, postId: q.id })) }),
           ]),
-          el('div', { class: 'cp-mut' }, [`댓글 ${q.comments.length} `, reactBtn(q)]),
+          el('div', { class: 'cp-mut', text: `댓글 ${q.comments.length}` }),
           ...q.comments.map((k) => el('div', { class: `cp-ccm${k.from === 'me' ? ' mine' : ''}` }, [
             el('div', { class: 'cp-qm' }, [el('b', { style: 'color:#1d2140' }, who(k.from, k.shown)), el('span', { text: ago(k.at) }), k.from === 'me' ? el('button', { class: 'cp-link', type: 'button', text: '삭제', onclick: () => act(() => ask('commDelete', { chatId: S.chatId, postId: q.id, commentId: k.id })) }) : null]),
             el('div', { class: 'cp-ln', text: k.text }),
           ])),
-          snsBusy(q.id) ? el('div', { class: 'cp-sbusy', text: '댓글이 달리는 중…' }) : null,
+          reactFoot('comm', q),
         ]),
         el('div', { class: 'cp-comp', style: 'background:#fff;border-top:1px solid #e7e9f0' }, [ci, el('button', { class: 'cp-send', type: 'button', title: '댓글', html: I.send, onclick: send })]),
       ]);
@@ -3225,11 +3264,13 @@ export function setup(ctx) {
       return el('div', { class: 'cp-wbar' }, [inp, el('button', { class: 'cp-wgo', type: 'button', title: '검색', html: wIcon.search, onclick: run })]);
     };
     const open = (args) => act(async () => { const r = await ask('webOpen', { chatId: S.chatId, ...args }); hist.push({ screen: 'web', server: S.server, thread: S.thread, sns: S.sns, cm: S.cm, wb: S.wb }); S.wb = { view: 'page', id: r.pageId }; return r; });
-    const newsRow = (n) => el('button', { class: 'cp-wr', type: 'button', onclick: () => open({ newsId: n.id }) }, [
+    const editNews = (id, base) => { const pg = W.pages.find((x) => x.key === `n:${id}`); S.pedit = { id, title: base.title, desc: base.desc || '', body: pg?.body || '' }; wbGo('nedit', id); };
+    const editBtn = (id, base) => el('button', { class: 'cp-ib', type: 'button', title: '뉴스 고치기', text: '✎', onclick: () => editNews(id, base) });
+    const newsRow = (n) => el('div', { class: 'cp-row', style: 'align-items:flex-start' }, [el('button', { class: 'cp-wr cp-grow', type: 'button', onclick: () => open({ newsId: n.id }) }, [
       el('div', { class: 'cp-wt', text: n.title }),
       el('div', { class: 'cp-ws', text: [n.src, ago(n.at), n.from === 'story' ? '본편' : ''].filter(Boolean).join(' · ') }),
       n.desc ? el('div', { class: 'cp-wd', text: n.desc }) : null,
-    ]);
+    ]), editBtn(n.id, n)]);
     const pageRow = (p, extra = null) => el('div', { class: 'cp-row', style: 'align-items:flex-start' }, [
       el('button', { class: 'cp-wr cp-grow', type: 'button', onclick: () => wbGo('page', p.id) }, [el('div', { class: 'cp-wt', text: p.title }), el('div', { class: 'cp-ws', text: [p.site, ago(p.at)].filter(Boolean).join(' · ') })]),
       extra,
@@ -3255,12 +3296,25 @@ export function setup(ctx) {
         ]),
       ]);
     }
+    if (v.view === 'nedit') {
+      const e = S.pedit;
+      if (!e || e.id !== v.id) return el('div', { class: 'cp-sns' }, [head('뉴스 고치기'), el('div', { class: 'cp-center cp-mut', text: '뒤로 가서 다시 눌러 주세요.' })]);
+      return el('div', { class: 'cp-sns' }, [
+        head('뉴스 고치기', [el('button', { class: 'cp-btn', type: 'button', text: '저장', onclick: () => saveEdit('newsEdit', { newsId: e.id, title: e.title, desc: e.desc, body: e.body }) })]),
+        el('div', { class: 'cp-feed' }, [
+          el('label', { class: 'cp-f' }, ['제목', el('textarea', { rows: 2, value: e.title, oninput: (ev) => { e.title = ev.target.value; } })]),
+          el('label', { class: 'cp-f' }, ['요약', el('textarea', { rows: 3, value: e.desc, oninput: (ev) => { e.desc = ev.target.value; } })]),
+          e.body ? el('label', { class: 'cp-f' }, ['기사 본문', el('textarea', { rows: 12, value: e.body, oninput: (ev) => { e.body = ev.target.value; } })]) : el('div', { class: 'cp-mut', text: '아직 열어 보지 않은 기사예요. 열면 고친 제목과 요약으로 본문을 써요.' }),
+          e.id.startsWith('s:') ? el('div', { class: 'cp-mut', text: '본편에서 온 뉴스라 폰에 보이는 것만 바뀌어요. 본편 응답은 그대로예요.' }) : null,
+        ]),
+      ]);
+    }
     if (v.view === 'page') {
       const p = W.pages.find((x) => x.id === v.id);
       if (!p) return el('div', { class: 'cp-sns' }, [head(appName('web')), el('div', { class: 'cp-center cp-mut', text: '페이지가 없어요(기록에서 지워짐).' })]);
       const busy = snsBusy(`w:${p.id}`);
       return el('div', { class: 'cp-sns' }, [
-        head(p.site || p.title, [el('button', { class: `cp-ib cp-wstar${p.mark ? ' cp-on' : ''}`, type: 'button', title: p.mark ? '즐겨찾기 빼기' : '즐겨찾기', html: p.mark ? wIcon.star : wIcon.starO, onclick: () => act(() => ask('webMark', { chatId: S.chatId, pageId: p.id })) })]),
+        head(p.site || p.title, [String(p.key || '').startsWith('n:') && !busy ? editBtn(p.key.slice(2), p) : null, el('button', { class: `cp-ib cp-wstar${p.mark ? ' cp-on' : ''}`, type: 'button', title: p.mark ? '즐겨찾기 빼기' : '즐겨찾기', html: p.mark ? wIcon.star : wIcon.starO, onclick: () => act(() => ask('webMark', { chatId: S.chatId, pageId: p.id })) })]),
         el('div', { class: 'cp-feed' }, [
           el('div', { class: 'cp-qbody cp-wpage' }, [
             el('h3', { text: p.title }),
